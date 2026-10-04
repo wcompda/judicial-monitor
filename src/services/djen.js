@@ -20,7 +20,11 @@ function limparTexto(html, max = 1200) {
 
 async function buscarPagina(params, tentativa = 1) {
   try {
-    const res = await axios.get(BASE_URL, { params, timeout: 30000, headers: { Accept: 'application/json' } });
+    // Ponte no Brasil (HostGator): o CNJ devolve 403 para chamadas vindas do servidor no exterior.
+    const ponte = process.env.CNJ_RELAY_URL && process.env.CNJ_RELAY_TOKEN;
+    const res = ponte
+      ? await axios.get(process.env.CNJ_RELAY_URL, { params: { alvo: 'djen', ...params }, timeout: 50000, headers: { Accept: 'application/json', 'X-Relay-Token': process.env.CNJ_RELAY_TOKEN } })
+      : await axios.get(BASE_URL, { params, timeout: 30000, headers: { Accept: 'application/json' } });
     return res.data || {};
   } catch (err) {
     const status = err.response && err.response.status;

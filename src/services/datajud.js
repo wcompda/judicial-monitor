@@ -18,8 +18,13 @@ function fixMojibake(s) {
 }
 
 // POST com fallback de encoding: tenta UTF-8, cai em latin1 se necessário
-async function safePost(url, body) {
-  const res = await axios.post(url, body, { headers, timeout: 10000, responseType: 'arraybuffer' });
+async function safePost(url, body, viaPonte = false) {
+  // Ponte no Brasil (HostGator): o CNJ não responde a chamadas vindas do servidor no exterior.
+  const ponte = viaPonte && process.env.CNJ_RELAY_URL && process.env.CNJ_RELAY_TOKEN;
+  const m = ponte && url.match(/\/(api_publica_[a-z0-9-]+)\/_search$/);
+  const res = m
+    ? await axios.post(`${process.env.CNJ_RELAY_URL}?alvo=datajud&indice=${m[1]}`, body, { headers: { 'Content-Type': 'application/json', 'X-Relay-Token': process.env.CNJ_RELAY_TOKEN, 'X-DataJud-Auth': headers.Authorization }, timeout: 45000, responseType: 'arraybuffer' })
+    : await axios.post(url, body, { headers, timeout: 10000, responseType: 'arraybuffer' });
   const buf = Buffer.from(res.data);
   const asUtf8 = buf.toString('utf8');
   // Se UTF-8 produziu replacement chars, tenta latin1
@@ -145,7 +150,7 @@ async function buscarMovimentacoes(numero, tribunal) {
       size: 1
     };
     const url = `${BASE_URL}/api_publica_${tribunal}/_search`;
-    const data = await safePost(url, body);
+    const data = await safePost(url, body, true);
     const hit = data.hits?.hits?.[0]?._source;
     if (!hit) return [];
     return (hit.movimentos || []).map(m => ({
