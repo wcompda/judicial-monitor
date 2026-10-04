@@ -5,3 +5,23 @@ judicial.db
 *.db-shm
 *.db-wal
 *.log
+
+# --- Cofre de credenciais WCOM: nunca versionar segredo real ---
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+!*.pub.key
+id_rsa
+id_ed25519
+*.pfx
+*.p12
+secrets/
+credentials/
+vault/
+*.kdbx
+*_SENHAS*
+SENHAS_*.txt
+
