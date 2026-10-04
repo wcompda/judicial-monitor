@@ -16,6 +16,10 @@ async function verificarProcessos() {
 
   let totalProcessos = 0;
 
+  // ── Motor DJEN: intimações e publicações por nome da parte ou OAB ───────
+  try { totalProcessos += await verificarDJEN(pessoas); }
+  catch (e) { console.error('  [DJEN] falhou:', e.message); }
+
   for (const pessoa of pessoas) {
     console.log(`  [PESSOA] Verificando: ${pessoa.nome}`);
     const processos = await buscarTodosProcessos(pessoa.nome, pessoa.cpf);
@@ -114,10 +118,6 @@ async function verificarProcessos() {
 
     totalProcessos += processos.length;
   }
-
-  // ── Motor DJEN: intimações e publicações por nome da parte ou OAB ───────
-  try { totalProcessos += await verificarDJEN(pessoas); }
-  catch (e) { console.error('  [DJEN] falhou:', e.message); }
 
   // ── Motor DataJud por número: atualiza os processos já cadastrados ──────
   try { await atualizarCadastradosPorNumero(pessoas[0]); }
