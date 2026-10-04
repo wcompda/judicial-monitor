@@ -157,6 +157,14 @@ async function verificarDJEN(pessoas) {
   await query(`ALTER TABLE pessoas ADD COLUMN IF NOT EXISTS uf_oab TEXT`).catch(() => {});
   let vistos = 0, novasTotal = 0;
 
+  // Diagnóstico (só leitura): mesmo processo cadastrado duas vezes com formatos de número diferentes.
+  try {
+    const { rows: dup } = await query(`SELECT regexp_replace(numero, '[^0-9]', '', 'g') AS n, COUNT(*) AS q, string_agg(id || ' [' || numero || '] movs=' || (SELECT COUNT(*) FROM movimentacoes m WHERE m.processo_id = p.id), ' ; ' ORDER BY created_at) AS ids FROM processos p GROUP BY 1 HAVING COUNT(*) > 1`);
+    const { rows: [tot] } = await query(`SELECT COUNT(*) AS q FROM processos`);
+    console.log(`  [DJEN] processos no banco: ${tot.q} | repetidos: ${dup.length}`);
+    for (const d of dup) console.log(`  [DJEN][REPETIDO] ${d.ids}`);
+  } catch (e) { console.error('  [DJEN] diagnóstico falhou:', e.message); }
+
   for (const pessoa of pessoas) {
     const buscas = [];
     if (pessoa.nome) buscas.push({ filtro: { nomeParte: pessoa.nome }, conferirNome: true });
@@ -177,14 +185,14 @@ async function verificarDJEN(pessoas) {
         const c = normalizarComunicacao(item);
         if (!c.numero || !c.tribunal || !c.data) continue;
 
-        let { rows } = await query(`SELECT id FROM processos WHERE id = $1 OR numero = $2 LIMIT 1`, [c.processoId, c.numero]);
+        let { rows } = await query(`SELECT id FROM processos WHERE id = $1 OR regexp_replace(numero, '[^0-9]', '', 'g') = $2 ORDER BY created_at ASC LIMIT 1`, [c.processoId, c.numero]);
         if (!rows.length) {
           await query(`
             INSERT INTO processos (id, numero, tribunal, classe, assunto, situacao, risco, ultima_movimentacao, data_distribuicao, partes, valor_causa, updated_at)
             VALUES ($1,$2,$3,$4,$5,$6,'azul',$7,$8,$9,$10,NOW())
             ON CONFLICT DO NOTHING
           `, [c.processoId, c.numero, c.tribunal, c.classe, '', c.tipo, c.data, '', c.partes, 0]);
-          ({ rows } = await query(`SELECT id FROM processos WHERE id = $1 OR numero = $2 LIMIT 1`, [c.processoId, c.numero]));
+          ({ rows } = await query(`SELECT id FROM processos WHERE id = $1 OR regexp_replace(numero, '[^0-9]', '', 'g') = $2 ORDER BY created_at ASC LIMIT 1`, [c.processoId, c.numero]));
           if (!rows.length) continue;
           console.log(`  [DJEN][NOVO] ${c.numero} — ${c.tribunal}`);
         }
