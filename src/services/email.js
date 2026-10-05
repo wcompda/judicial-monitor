@@ -32,8 +32,10 @@ async function testarSmtp() {
   }
 }
 
-function enviarPeloResend({ para, assunto, html }) {
-  const corpo = JSON.stringify({ from: 'JudicialMonitor <' + (process.env.RESEND_FROM || 'onboarding@resend.dev') + '>', to: [para], subject: assunto, html });
+const REMETENTE_PADRAO_RESEND = 'onboarding@resend.dev';
+
+function enviarPeloResend({ para, assunto, html }, remetente) {
+  const corpo = JSON.stringify({ from: 'JudicialMonitor <' + remetente + '>', to: [para], subject: assunto, html });
   return new Promise((resolve, reject) => {
     const r = https.request({
       hostname: 'api.resend.com', path: '/emails', method: 'POST', timeout: 20000,
@@ -57,7 +59,14 @@ async function enviarEmail({ para, assunto, html }) {
     } catch (e) { erros.push('conta de avisos: ' + (e.code || e.message)); }
   }
   if (process.env.RESEND_API_KEY) {
-    try { await enviarPeloResend({ para, assunto, html }); return 'Resend'; }
+    // Com domínio verificado (RESEND_FROM) entrega a qualquer destinatário. Se esse remetente for
+    // recusado, tenta o remetente padrão, que pelo menos entrega ao dono da conta.
+    const proprio = process.env.RESEND_FROM;
+    if (proprio) {
+      try { await enviarPeloResend({ para, assunto, html }, proprio); return 'Resend, ' + proprio; }
+      catch (e) { erros.push(proprio + ': ' + e.message); }
+    }
+    try { await enviarPeloResend({ para, assunto, html }, REMETENTE_PADRAO_RESEND); return 'Resend, remetente padrão'; }
     catch (e) { erros.push(e.message); }
   }
   throw new Error(erros.length ? erros.join(' | ') : 'nenhum serviço de email configurado');
