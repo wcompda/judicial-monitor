@@ -40,7 +40,7 @@ function registrarRotasDaConta(app, { query, autenticar }) {
       if (!req.usuario.usuario_id) return res.status(400).json({ success: false, message: 'Entre com usuário e senha para ligar o Telegram.' });
       const codigo = crypto.randomBytes(9).toString('base64url');
       await query(`UPDATE usuarios SET telegram_codigo = $1 WHERE id = $2`, [codigo, req.usuario.usuario_id]);
-      const bot = process.env.TELEGRAM_BOT_USER || '';
+      const bot = telegram.usuarioDoBot();
       res.json({ success: true, data: { codigo, bot, link: bot ? `https://t.me/${bot}?start=${codigo}` : null } });
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
   });
@@ -56,7 +56,7 @@ function registrarRotasDaConta(app, { query, autenticar }) {
   app.post('/api/telegram/webhook/:segredo', async (req, res) => {
     res.json({ ok: true }); // o Telegram só precisa do 200
     try {
-      const esperado = process.env.TELEGRAM_WEBHOOK_SECRET || '';
+      const esperado = telegram.segredoDoWebhook();
       if (!esperado || req.params.segredo.length !== esperado.length
         || !crypto.timingSafeEqual(Buffer.from(req.params.segredo), Buffer.from(esperado))) return;
       const msg = req.body && req.body.message;

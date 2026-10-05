@@ -1,6 +1,22 @@
 // Avisos pelo Telegram (grátis). O bot é da plataforma: TELEGRAM_BOT_TOKEN e TELEGRAM_BOT_USER no ambiente.
 // Cada usuário liga a própria conversa com um código; sem token configurado, nada é enviado.
+// Basta o TELEGRAM_BOT_TOKEN: o nome do robô é lido do próprio Telegram e o endereço de retorno
+// (webhook) é registrado sozinho quando o servidor sobe.
 const https = require('https');
+const crypto = require('crypto');
+
+let usuarioBot = process.env.TELEGRAM_BOT_USER || '';
+
+// Segredo do endereço de retorno: o do ambiente ou, se não houver, um derivado do token (nunca o token).
+function segredoDoWebhook() {
+  if (process.env.TELEGRAM_WEBHOOK_SECRET) return process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (!configurado()) return '';
+  return crypto.createHash('sha256').update('juds-webhook:' + process.env.TELEGRAM_BOT_TOKEN).digest('hex').slice(0, 40);
+}
+
+function usuarioDoBot() {
+  return usuarioBot;
+}
 
 function configurado() {
   return !!process.env.TELEGRAM_BOT_TOKEN;
@@ -43,4 +59,20 @@ async function enviarParaConta(query, contaId, texto) {
   return enviados;
 }
 
-module.exports = { configurado, enviarTelegram, enviarParaConta };
+// Ao subir: descobre o nome do robô e aponta o Telegram para este servidor. Não envia mensagem a ninguém.
+async function iniciar() {
+  if (!configurado()) { console.log('[TELEGRAM] não configurado (falta TELEGRAM_BOT_TOKEN)'); return false; }
+  try {
+    const eu = JSON.parse(await chamar('getMe', {}));
+    usuarioBot = (eu.result && eu.result.username) || usuarioBot;
+    const base = (process.env.BASE_URL || 'https://juds.wcom.udi.br').replace(/[/]+$/, '');
+    await chamar('setWebhook', { url: base + '/api/telegram/webhook/' + segredoDoWebhook(), allowed_updates: ['message'] });
+    console.log('[TELEGRAM] robô @' + usuarioBot + ' ligado a este servidor');
+    return true;
+  } catch (e) {
+    console.error('[TELEGRAM] não foi possível ligar o robô:', e.message);
+    return false;
+  }
+}
+
+module.exports = { configurado, enviarTelegram, enviarParaConta, iniciar, usuarioDoBot, segredoDoWebhook };

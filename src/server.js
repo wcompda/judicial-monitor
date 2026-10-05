@@ -309,6 +309,7 @@ async function start() {
   await initSchema();
 
   testarSmtp(); // diagnóstico da conta de email (não envia nada)
+  require('./services/telegram').iniciar(); // liga o robô do Telegram, se houver token
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`\n🏛️  JudicialMonitor Backend rodando na porta ${PORT}`);
