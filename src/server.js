@@ -5,6 +5,7 @@ const cron = require('node-cron');
 const crypto = require('crypto');
 const { query, initSchema } = require('./database/db');
 const { verificarProcessos, verificarPessoaAgora } = require('./services/checker');
+const { enviarEmail, testarSmtp } = require('./services/email');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -38,36 +39,6 @@ function conferirSenha(senha, guardada) {
   const [, salHex, hashHex] = g.split('$');
   const hash = crypto.scryptSync(String(senha), Buffer.from(salHex, 'hex'), 64).toString('hex');
   return { ok: iguais(hash, hashHex), antiga: false };
-}
-
-// Email do sistema (senha temporária). Primeiro pela conta que já envia os avisos (entrega para qualquer
-// destinatário); se não estiver configurada ou falhar, pelo Resend (que no plano grátis só entrega ao dono).
-async function enviarEmail({ para, assunto, html }) {
-  const erros = [];
-  if (process.env.EMAIL_USER && process.env.EMAIL_PASSWORD) {
-    try {
-      const transporte = require('nodemailer').createTransport({
-        service: 'gmail',
-        auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASSWORD },
-        connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000,
-      });
-      await transporte.sendMail({ from: '"JudicialMonitor" <' + process.env.EMAIL_USER + '>', to: para, subject: assunto, html });
-      return 'conta de avisos';
-    } catch (e) { erros.push('conta de avisos: ' + e.message); }
-  }
-  if (process.env.RESEND_API_KEY) {
-    try {
-      const corpo = JSON.stringify({ from: 'JudicialMonitor <onboarding@resend.dev>', to: [para], subject: assunto, html });
-      await new Promise((resolve, reject) => {
-        const r = require('https').request({ hostname: 'api.resend.com', path: '/emails', method: 'POST', headers: { 'Authorization': `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(corpo) } }, (resp) => {
-          let d = ''; resp.on('data', c => d += c); resp.on('end', () => resp.statusCode < 300 ? resolve(d) : reject(new Error('Resend ' + resp.statusCode)));
-        });
-        r.on('error', reject); r.write(corpo); r.end();
-      });
-      return 'Resend';
-    } catch (e) { erros.push('Resend: ' + e.message); }
-  }
-  throw new Error(erros.length ? erros.join(' | ') : 'nenhum serviço de email configurado');
 }
 
 function senhaTemporaria() {
@@ -793,12 +764,7 @@ app.get('*', (req, res) => {
 async function start() {
   await initSchema();
 
-  // Diagnóstico (não envia nada): a conta de email dos avisos consegue conectar daqui?
-  if (process.env.EMAIL_USER && process.env.EMAIL_PASSWORD) {
-    require('nodemailer').createTransport({ service: 'gmail', auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASSWORD }, connectionTimeout: 15000, greetingTimeout: 15000 })
-      .verify().then(() => console.log('[EMAIL] conta de avisos: conexão OK'))
-      .catch(e => console.error('[EMAIL] conta de avisos: conexão FALHOU —', e.code || e.message));
-  } else console.log('[EMAIL] conta de avisos: não configurada');
+  testarSmtp(); // diagnóstico da conta de email (não envia nada)
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`\n🏛️  JudicialMonitor Backend rodando na porta ${PORT}`);

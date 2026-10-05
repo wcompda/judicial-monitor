@@ -1,4 +1,5 @@
 ﻿const nodemailer = require('nodemailer');
+const { enviarEmail } = require('./email');
 require('dotenv').config();
 
 const RISK_COLORS = {
@@ -46,10 +47,6 @@ function buildHtml(processo, movimentacao, risco, nomePessoa) {
 }
 
 async function sendEmail({ processo, movimentacao, risco, pessoa }) {
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASSWORD) {
-    console.log('[EMAIL] Credenciais nao configuradas');
-    return;
-  }
   const cor = RISK_COLORS[risco] || RISK_COLORS.azul;
   const nomePessoa = (pessoa && pessoa.nome) ? pessoa.nome : (process.env.USER_NAME || 'WENRRY JOSE RODRIGUES');
   const emailPessoa = (pessoa && pessoa.email) ? pessoa.email : '';
@@ -60,17 +57,15 @@ async function sendEmail({ processo, movimentacao, risco, pessoa }) {
   if (emailAdmin) destinatarios.push(emailAdmin);
   if (destinatarios.length === 0) { console.log('[EMAIL] Nenhum destinatario'); return; }
 
-  try {
-    const transporter = createTransporter();
-    await transporter.sendMail({
-      from: '"JudicialMonitor" <' + process.env.EMAIL_USER + '>',
-      to: destinatarios.join(', '),
-      subject: cor.emoji + ' [' + cor.label + '] ' + nomePessoa + ' - Processo ' + processo.numero + ' - ' + processo.tribunal,
-      html: buildHtml(processo, movimentacao, risco, nomePessoa)
-    });
-    console.log('[EMAIL] Enviado para: ' + destinatarios.join(', '));
-  } catch (err) {
-    console.error('[EMAIL] Erro:', err.message);
+  const assunto = cor.emoji + ' [' + cor.label + '] ' + nomePessoa + ' - Processo ' + processo.numero + ' - ' + processo.tribunal;
+  const html = buildHtml(processo, movimentacao, risco, nomePessoa);
+  for (const para of destinatarios) {
+    try {
+      const via = await enviarEmail({ para, assunto, html });
+      console.log('[EMAIL] Enviado para: ' + para + ' (' + via + ')');
+    } catch (err) {
+      console.error('[EMAIL] Erro para ' + para + ':', err.message);
+    }
   }
 }
 
