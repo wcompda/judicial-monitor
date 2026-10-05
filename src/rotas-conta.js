@@ -3,11 +3,8 @@ const crypto = require('crypto');
 const telegram = require('./services/telegram');
 const asaas = require('./services/asaas');
 
-// Planos do Juds Brasil (decisão do dono em 05/10/2026). "pessoas" = clientes monitorados; null = sem limite.
-const PLANOS = {
-  advogado: { nome: 'Advogado', preco: 28.90, pessoas: 10 },
-  escritorio: { nome: 'Escritório', preco: 58.90, pessoas: null },
-};
+// Planos do Juds Brasil: definidos em services/assinaturas.js (fonte única).
+const { PLANOS, conferirConta } = require('./services/assinaturas');
 const planoDe = (u) => PLANOS[u.conta_plano] || PLANOS.advogado;
 // A conta 1 (dono da plataforma) não tem limite.
 const limiteDePessoas = (u) => (u.conta_id === 1 ? null : planoDe(u).pessoas);
@@ -89,18 +86,6 @@ function registrarRotasDaConta(app, { query, autenticar }) {
     return rows[0];
   }
 
-  // Confere no Asaas o que já foi pago e atualiza a validade e o plano da conta.
-  async function atualizarPelaAssinatura(conta) {
-    const fimDoTeste = conta.trial_ate ? new Date(new Date(conta.trial_ate).getTime() - 3 * 3600e3).toISOString().slice(0, 10) : null;
-    const s = await asaas.situacaoDaConta(conta.id, fimDoTeste);
-    if (!s.pagoAte) return { pago: false, pagamentos: 0 };
-    const plano = s.ultimoValor >= PLANOS.escritorio.preco - 0.01 ? 'escritorio' : 'advogado';
-    // Vale até o fim do dia (horário de Brasília) da data calculada.
-    await query(`UPDATE contas SET pago_ate = ($1::date + INTERVAL '1 day' + INTERVAL '3 hours'), plano = $2,
-                 status = CASE WHEN status = 'bloqueada' THEN status ELSE 'ativa' END WHERE id = $3`, [s.pagoAte, plano, conta.id]);
-    return { pago: s.pagoAte >= asaas.hoje(), pagamentos: s.pagamentos, valida_ate: s.pagoAte, plano: PLANOS[plano].nome };
-  }
-
   app.post('/api/assinatura/pix', autenticar, async (req, res) => {
     try {
       if (!asaas.configurado()) return res.status(503).json({ success: false, message: 'O pagamento ainda não foi ativado nesta plataforma.' });
@@ -129,7 +114,7 @@ function registrarRotasDaConta(app, { query, autenticar }) {
     try {
       if (!asaas.configurado()) return res.status(503).json({ success: false, message: 'O pagamento ainda não foi ativado nesta plataforma.' });
       if (req.usuario.conta_id === 1) return res.json({ success: true, data: { pago: true, dona: true } });
-      res.json({ success: true, data: await atualizarPelaAssinatura(await contaCompleta(req.usuario.conta_id)) });
+      res.json({ success: true, data: await conferirConta(await contaCompleta(req.usuario.conta_id)) });
     } catch (e) {
       console.error('[ASSINATURA] situacao:', e.status || '', e.message);
       res.status(502).json({ success: false, message: 'Não deu para conferir o pagamento agora. Tente de novo em instantes.' });

@@ -234,6 +234,7 @@ app.post('/api/completar-cadastro', async (req, res) => {
     );
     await query(`UPDATE cadastro_tokens SET usado = 1 WHERE token = $1`, [token]);
     console.log(`[CONTAS] conta ${conta.id} criada em teste até ${new Date(conta.trial_ate).toISOString().slice(0, 10)}`);
+    require('./services/assinaturas').avisarCadastroNovo({ nome: t.nome, email: t.email, trial_ate: conta.trial_ate }).catch(() => {});
     res.json({ success: true, message: `Cadastro realizado! Você tem ${DIAS_DE_TESTE} dias de teste. Entre com seu usuário e senha.` });
   } catch (e) {
     if (e.message.includes('unique')) return res.status(400).json({ success: false, message: 'Este nome de usuário já existe.' });
@@ -327,6 +328,11 @@ async function start() {
   cron.schedule('0 8,18 * * *', () => {
     require('./services/resumo').enviarResumos().catch(e => console.error('[RESUMO]', e.message));
   }, { timezone: 'America/Sao_Paulo' });
+
+  // A cada 10 minutos confere no Asaas quem pagou (libera o acesso e avisa o dono, mesmo com a tela do cliente fechada).
+  cron.schedule('*/10 * * * *', () => {
+    require('./services/assinaturas').conferirTodas().catch(e => console.error('[ASSINATURAS]', e.message));
+  });
 
   setTimeout(() => verificarProcessos().catch(console.error), 5000);
 }
