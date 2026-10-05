@@ -68,7 +68,7 @@ async function autenticar(req, res, next) {
   u.conta_id = parseInt(u.conta_id) || 1;
   req.usuario = u;
   // Conta de cliente com o teste vencido e sem pagamento: só pode ver a própria situação e sair.
-  if (!contaLiberada(u) && !['/api/me', '/api/logout', '/api/conta', '/api/assinatura/pix', '/api/assinatura/situacao'].includes(req.path))
+  if (!contaLiberada(u) && !['/api/me', '/api/logout', '/api/conta', '/api/assinatura/pix', '/api/assinatura/pix-automatico', '/api/assinatura/situacao'].includes(req.path))
     return res.status(402).json({ success: false, codigo: 'LICENCA', message: 'Seu período de uso terminou. Abra "Avisos" para renovar por Pix.' });
   next();
 }

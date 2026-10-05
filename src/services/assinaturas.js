@@ -40,8 +40,10 @@ async function totais() {
 // Confere UMA conta no Asaas. Atualiza validade/plano e avisa o dono se entrou pagamento novo.
 async function conferirConta(conta) {
   const fimDoTeste = conta.trial_ate ? new Date(new Date(conta.trial_ate).getTime() - 3 * 3600e3).toISOString().slice(0, 10) : null;
-  const s = await asaas.situacaoDaConta(conta.id, fimDoTeste);
-  if (!s.pagoAte) return { pago: false, pagamentos: 0 };
+  const automatico = await conferirAutomatico(conta);
+  const auto = conta.pix_automatico_id ? { clienteId: conta.asaas_customer_id, autorizacaoId: conta.pix_automatico_id, assinaturaId: automatico.assinaturaId } : null;
+  const s = await asaas.situacaoDaConta(conta.id, fimDoTeste, auto);
+  if (!s.pagoAte) return { pago: false, pagamentos: 0, automatico: automatico.status };
   const plano = s.ultimoValor >= PLANOS.escritorio.preco - 0.01 ? 'escritorio' : 'advogado';
   // Vale até o fim do dia (horário de Brasília) da data calculada.
   await query(`UPDATE contas SET pago_ate = ($1::date + INTERVAL '1 day' + INTERVAL '3 hours'), plano = $2,
@@ -58,7 +60,36 @@ async function conferirConta(conta) {
       `Agora são ${t.pagantes} escritório(s) pagando, de ${t.escritorios} cadastrado(s).`,
     ]);
   }
-  return { pago: s.pagoAte >= asaas.hoje(), pagamentos: s.pagamentos, valida_ate: s.pagoAte, plano: PLANOS[plano].nome };
+  return { pago: s.pagoAte >= asaas.hoje(), pagamentos: s.pagamentos, valida_ate: s.pagoAte, plano: PLANOS[plano].nome, automatico: automatico.status };
+}
+
+// Pix Automático: lê no Asaas se a autorização do cliente está ligada e avisa o dono quando muda.
+const AUTOMATICO_ENCERRADO = ['CANCELLED', 'REFUSED', 'EXPIRED'];
+async function conferirAutomatico(conta) {
+  const atual = { status: conta.pix_automatico_status || null, assinaturaId: conta.pix_automatico_assinatura || null };
+  if (!conta.pix_automatico_id || AUTOMATICO_ENCERRADO.includes(atual.status)) return atual;
+  try {
+    const a = await asaas.lerAutomatico(conta.pix_automatico_id);
+    if (!a.status) return atual;
+    const { rows: mudou } = await query(
+      `UPDATE contas SET pix_automatico_status = $1, pix_automatico_assinatura = COALESCE($2, pix_automatico_assinatura)
+       WHERE id = $3 AND COALESCE(pix_automatico_status, '') <> $1 RETURNING nome, email`, [a.status, a.subscriptionId || null, conta.id]);
+    if (mudou.length && a.status === 'ACTIVE')
+      await avisarDono('🔁 Pix Automático ligado no Juds Brasil', [
+        `Escritório: ${mudou[0].nome}` + (mudou[0].email ? ` (${mudou[0].email})` : ''),
+        'A mensalidade passa a ser paga sozinha, todo mês, pelo banco do cliente.']);
+    if (mudou.length && AUTOMATICO_ENCERRADO.includes(a.status))
+      await avisarDono('⚠️ Pix Automático desligado no Juds Brasil', [
+        `Escritório: ${mudou[0].nome}` + (mudou[0].email ? ` (${mudou[0].email})` : ''),
+        a.status === 'REFUSED' ? 'O banco do cliente não confirmou a autorização.' : 'A autorização foi encerrada. As próximas mensalidades voltam a depender do Pix normal.']);
+    return { status: a.status, assinaturaId: a.subscriptionId || atual.assinaturaId };
+  } catch (e) { console.error(`[ASSINATURAS] pix automático da conta ${conta.id}:`, e.status || '', e.message); return atual; }
+}
+
+// Para quais contas o Pix Automático aparece: PIX_AUTOMATICO=todos, ou uma lista de contas ("3,7") em fase de teste.
+function automaticoLiberado(contaId) {
+  const v = String(process.env.PIX_AUTOMATICO || '').trim().toLowerCase();
+  return v === 'todos' || v.split(',').map(s => s.trim()).includes(String(contaId));
 }
 
 // Confere todas as contas que já geraram cobrança (quem paga e fecha a tela também é liberado e avisado).
@@ -83,4 +114,4 @@ async function avisarCadastroNovo(conta) {
   ]);
 }
 
-module.exports = { PLANOS, conferirConta, conferirTodas, avisarCadastroNovo, avisarDono };
+module.exports = { PLANOS, conferirConta, conferirTodas, avisarCadastroNovo, avisarDono, automaticoLiberado };

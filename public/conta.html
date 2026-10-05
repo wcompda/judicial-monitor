@@ -94,8 +94,16 @@
           <label for="cpfPix">CPF ou CNPJ de quem paga</label>
           <input id="cpfPix" inputmode="numeric" autocomplete="off" maxlength="18" placeholder="Só números" />
         </div>
-        <button type="submit" id="botaoPix">Gerar o Pix</button>
+        <button type="submit" id="botaoPix">Pagar este mês por Pix</button>
+        <div id="blocoAuto" hidden>
+          <button type="button" id="botaoAuto" class="leve">Deixar no Pix Automático</button>
+          <p class="miudo">No Pix Automático você paga o primeiro mês agora e autoriza, no aplicativo do seu banco, as próximas mensalidades. Não precisa lembrar de pagar, e você pode desligar quando quiser.</p>
+        </div>
       </form>
+      <div id="autoLigado" hidden>
+        <p class="aviso bom" id="autoTexto"></p>
+        <button type="button" class="leve" id="autoDesligar">Desligar o Pix Automático</button>
+      </div>
       <div id="pixPronto" hidden>
         <p><b id="pixValor"></b></p>
         <img id="pixQr" alt="QR Code do Pix" style="display:block;width:220px;max-width:100%;margin:8px auto" />
@@ -246,6 +254,24 @@
         sel.value = conta.plano === 'Escritório' ? 'escritorio' : 'advogado';
       }
     }
+    // Pix Automático: mostra a opção só para quem tem, e o estado de quem já ligou.
+    let pedidoAutomatico = false;
+    function mostrarAutomatico(conta) {
+      const auto = (conta.pagamento || {}).automatico || {};
+      $('blocoAuto').hidden = !auto.disponivel || auto.status === 'ACTIVE';
+      $('autoLigado').hidden = auto.status !== 'ACTIVE';
+      if (auto.status === 'ACTIVE') {
+        $('autoTexto').textContent = 'Pix Automático ligado: a mensalidade é paga sozinha, todo mês, pelo seu banco.';
+        $('botaoPix').textContent = 'Pagar um mês avulso por Pix';
+      }
+    }
+    $('botaoAuto').addEventListener('click', () => { pedidoAutomatico = true; $('formPix').requestSubmit(); });
+    $('autoDesligar').addEventListener('click', async () => {
+      if (!confirm('Desligar o Pix Automático? As próximas mensalidades voltam a depender de você pagar o Pix todo mês.')) return;
+      $('autoDesligar').disabled = true;
+      try { await api('/api/assinatura/pix-automatico', { method: 'DELETE' }); location.reload(); }
+      catch (e) { avisarPix(e.message, 'erro'); $('autoDesligar').disabled = false; }
+    });
     async function conferirPagamento() {
       try {
         const s = await api('/api/assinatura/situacao');
@@ -276,9 +302,11 @@
       botao.disabled = true; avisarPix('Gerando o seu Pix…', '');
       try {
         try { pagamentosAntes = (await api('/api/assinatura/situacao')).pagamentos || 0; } catch (e) { pagamentosAntes = 0; }
-        const d = await api('/api/assinatura/pix', { method: 'POST', body: JSON.stringify({ plano: $('planoPix').value, nome: $('nomePix').value.trim(), cpf: $('cpfPix').value }) });
+        const automatico = pedidoAutomatico; pedidoAutomatico = false;
+        const d = await api(automatico ? '/api/assinatura/pix-automatico' : '/api/assinatura/pix', { method: 'POST', body: JSON.stringify({ plano: $('planoPix').value, nome: $('nomePix').value.trim(), cpf: $('cpfPix').value }) });
         $('formPix').hidden = true; $('pixPronto').hidden = false; avisarPix('', '');
-        $('pixValor').textContent = 'Plano ' + d.plano + ' · ' + reais(d.valor);
+        $('pixValor').textContent = 'Plano ' + d.plano + ' · ' + reais(d.valor) + (automatico ? ' · Pix Automático' : '');
+        if (automatico) $('pixEspera').textContent = 'Leia o QR Code no aplicativo do seu banco: ele mostra o primeiro pagamento e pede para você autorizar as próximas mensalidades. Esta tela confere sozinha.';
         if (d.qr) $('pixQr').src = 'data:image/png;base64,' + d.qr; else $('pixQr').hidden = true;
         $('pixCopia').textContent = d.copia || 'O código ainda não ficou pronto. Atualize a página em alguns segundos.';
         if (!conferindo) conferindo = setInterval(conferirPagamento, 5000);
@@ -295,7 +323,7 @@
       try {
         const me = await api('/api/me');
         const conta = await api('/api/conta');
-        mostrarConta(me, conta); mostrarTelegram(conta.telegram || {}); mostrarPix(conta);
+        mostrarConta(me, conta); mostrarTelegram(conta.telegram || {}); mostrarPix(conta); mostrarAutomatico(conta);
         if (conta.dono_da_plataforma && !window.relogioLigado) { window.relogioLigado = setInterval(carregarContador, 20000); carregarContador(); }
         if (me.conta && me.conta.situacao === 'vencida') {
           $('conta').prepend(el('p', { class: 'aviso erro', text: 'Seu período de uso terminou. Seus dados continuam guardados: renove por Pix aqui embaixo e o acesso volta na hora.' }));

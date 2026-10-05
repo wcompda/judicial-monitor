@@ -4,7 +4,7 @@ const telegram = require('./services/telegram');
 const asaas = require('./services/asaas');
 
 // Planos do Juds Brasil: definidos em services/assinaturas.js (fonte única).
-const { PLANOS, conferirConta } = require('./services/assinaturas');
+const { PLANOS, conferirConta, automaticoLiberado } = require('./services/assinaturas');
 const planoDe = (u) => PLANOS[u.conta_plano] || PLANOS.advogado;
 // A conta 1 (dono da plataforma) não tem limite.
 const limiteDePessoas = (u) => (u.conta_id === 1 ? null : planoDe(u).pessoas);
@@ -19,6 +19,7 @@ function registrarRotasDaConta(app, { query, autenticar }) {
       const { rows: [eu] } = u.usuario_id
         ? await query(`SELECT telegram_chat_id FROM usuarios WHERE id = $1`, [u.usuario_id]) : { rows: [{}] };
       const plano = planoDe(u);
+      const { rows: [auto] } = await query(`SELECT pix_automatico_status AS status FROM contas WHERE id = $1`, [u.conta_id]);
       res.json({ success: true, data: {
         conta: u.conta_nome || '',
         plano: u.conta_id === 1 ? 'Dono da plataforma' : plano.nome,
@@ -28,7 +29,8 @@ function registrarRotasDaConta(app, { query, autenticar }) {
         planos: Object.values(PLANOS),
         telegram: { disponivel: telegram.configurado(), ligado: !!(eu && eu.telegram_chat_id) },
         // O dono não paga: para ele o cartão de Pix aparece só como demonstração, sem gerar cobrança.
-        pagamento: { disponivel: asaas.configurado() && u.conta_id !== 1, demonstracao: u.conta_id === 1 },
+        pagamento: { disponivel: asaas.configurado() && u.conta_id !== 1, demonstracao: u.conta_id === 1,
+          automatico: { disponivel: asaas.configurado() && (u.conta_id === 1 || automaticoLiberado(u.conta_id)), status: (auto && auto.status) || null } },
         dono_da_plataforma: u.conta_id === 1 && u.role === 'admin',
       } });
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
@@ -107,6 +109,52 @@ function registrarRotasDaConta(app, { query, autenticar }) {
       }
       console.error('[ASSINATURA] pix:', e.status || '', e.message);
       res.status(502).json({ success: false, message: 'Não deu para gerar o Pix agora. Tente de novo em instantes.' });
+    }
+  });
+
+  // Pix Automático: o primeiro mês é pago por um QR e o cliente autoriza o banco a pagar os próximos sozinho.
+  app.post('/api/assinatura/pix-automatico', autenticar, async (req, res) => {
+    try {
+      if (!asaas.configurado()) return res.status(503).json({ success: false, message: 'O pagamento ainda não foi ativado nesta plataforma.' });
+      const u = req.usuario;
+      if (u.conta_id === 1) return res.status(400).json({ success: false, message: 'A conta do dono da plataforma não tem cobrança.' });
+      if (!automaticoLiberado(u.conta_id)) return res.status(403).json({ success: false, message: 'O Pix Automático ainda não está disponível para esta conta.' });
+      const plano = PLANOS[req.body.plano];
+      if (!plano) return res.status(400).json({ success: false, message: 'Escolha o plano Advogado ou Escritório.' });
+      if (Date.now() - (ultimoPedidoDePix.get(u.conta_id) || 0) < INTERVALO_PIX) return res.status(429).json({ success: false, message: 'Aguarde alguns segundos e tente de novo.' });
+      ultimoPedidoDePix.set(u.conta_id, Date.now());
+      const conta = await contaCompleta(u.conta_id);
+      if (conta.pix_automatico_status === 'ACTIVE') return res.status(409).json({ success: false, message: 'O Pix Automático já está ligado nesta conta.' });
+      // Um pedido anterior que ficou sem pagar é encerrado, para não sobrar autorização solta no Asaas.
+      if (conta.pix_automatico_id && conta.pix_automatico_status === 'CREATED') await asaas.cancelarAutomatico(conta.pix_automatico_id).catch(() => {});
+      const ms = (d) => (d ? new Date(d).getTime() : 0);
+      const ateQuando = Math.max(ms(conta.trial_ate), ms(conta.pago_ate) < Date.now() + 3650 * 864e5 ? ms(conta.pago_ate) : 0);
+      const inicio = ateQuando ? new Date(ateQuando - 3 * 3600e3).toISOString().slice(0, 10) : null;
+      const a = await asaas.criarPixAutomatico(conta, plano, { nome: req.body.nome, cpf: req.body.cpf }, inicio);
+      await query(`UPDATE contas SET asaas_customer_id = $1, pix_automatico_id = $2, pix_automatico_status = $3, pix_automatico_assinatura = $4 WHERE id = $5`,
+        [a.clienteId, a.id, a.status, a.assinaturaId, conta.id]);
+      res.json({ success: true, data: { valor: a.valor, plano: plano.nome, qr: a.qr, copia: a.copia } });
+    } catch (e) {
+      if (e.status === 400) {
+        const d = e.msg || (e.detalhe && e.detalhe.errors && e.detalhe.errors[0] && e.detalhe.errors[0].description);
+        return res.status(400).json({ success: false, message: d || 'O Asaas recusou os dados. Confira o nome e o CPF ou CNPJ.' });
+      }
+      console.error('[ASSINATURA] pix automático:', e.status || '', e.message, JSON.stringify(e.detalhe || {}).slice(0, 300));
+      res.status(502).json({ success: false, message: 'Não deu para preparar o Pix Automático agora. Você pode pagar este mês pelo Pix normal.' });
+    }
+  });
+
+  app.delete('/api/assinatura/pix-automatico', autenticar, async (req, res) => {
+    try {
+      const conta = await contaCompleta(req.usuario.conta_id);
+      if (!conta.pix_automatico_id || !['CREATED', 'ACTIVE'].includes(conta.pix_automatico_status))
+        return res.status(400).json({ success: false, message: 'O Pix Automático não está ligado nesta conta.' });
+      await asaas.cancelarAutomatico(conta.pix_automatico_id);
+      await query(`UPDATE contas SET pix_automatico_status = 'CANCELLED' WHERE id = $1`, [conta.id]);
+      res.json({ success: true });
+    } catch (e) {
+      console.error('[ASSINATURA] desligar pix automático:', e.status || '', e.message);
+      res.status(502).json({ success: false, message: 'Não deu para desligar agora. Tente de novo em instantes, ou cancele pelo aplicativo do seu banco.' });
     }
   });
 
