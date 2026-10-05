@@ -30,6 +30,20 @@
     .plano.meu { border: 2px solid #1e40af; }
     .preco { font-size: 24px; font-weight: 800; }
     .voltar { display: block; text-align: center; color: #fff; font-weight: 600; margin-top: 4px; }
+    /* Contador do dono, no estilo de placar */
+    .painel { background: #0b1220; color: #e2e8f0; }
+    .painel h2 { color: #fff; text-align: center; }
+    .rotulo { text-align: center; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #94a3b8; margin: 10px 0 6px; }
+    .relogio { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
+    .relogio span { font: 800 clamp(38px, 12vw, 64px)/1 ui-monospace, Consolas, monospace; background: #000; color: #fbbf24; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; min-width: 1.1ch; text-align: center; font-variant-numeric: tabular-nums; }
+    .quadros { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 14px; }
+    .quadro { background: #111a2e; border: 1px solid #1e293b; border-radius: 10px; padding: 10px 12px; }
+    .quadro b { display: block; font: 800 24px/1.2 ui-monospace, Consolas, monospace; color: #fbbf24; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .quadro span { font-size: 13px; color: #cbd5e1; }
+    .demo { background: #fef3c7; color: #92400e; border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; }
+    .qrfalso { width: 220px; max-width: 100%; aspect-ratio: 1; margin: 8px auto; border: 6px solid #0f172a; border-radius: 8px; display: grid; place-items: center; text-align: center; font-weight: 800; color: #0f172a; padding: 12px;
+      background: repeating-conic-gradient(#e2e8f0 0 25%, #fff 0 50%) 0 0 / 22px 22px; }
+    .qrfalso b { background: #fff; padding: 6px 8px; border-radius: 6px; }
     label { display: block; font-size: 13px; color: #475569; margin: 10px 0 4px; }
     input, select { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #eef2ff; font-size: 15px; font-family: inherit; }
     input:focus, select:focus { outline: 3px solid #93c5fd; outline-offset: 1px; }
@@ -41,6 +55,14 @@
       <h1>🔔 Avisos e plano</h1>
       <p class="sub">Como o Juds Brasil fala com você, e a situação da sua conta.</p>
       <div id="conta">Carregando…</div>
+    </section>
+
+    <section class="cartao painel" id="cartaoContador" hidden>
+      <h2>📊 Juds Brasil em números</h2>
+      <p class="rotulo">Usuários ativos</p>
+      <div class="relogio" id="relogioUsuarios" role="img" aria-label="Usuários ativos"></div>
+      <div class="quadros" id="quadros"></div>
+      <p class="rotulo" id="contadorHora">Atualizando…</p>
     </section>
 
     <section class="cartao">
@@ -168,11 +190,54 @@
 
     // ── Pix ──
     let conferindo = null;
+    let modoDemonstracao = false;
+
+    // ── Contador do dono (placar) ──
+    const mostrados = {};
+    function animar(chave, alvo, pintar) {
+      const de = mostrados[chave] === undefined ? 0 : mostrados[chave];
+      mostrados[chave] = alvo;
+      if (de === alvo || matchMedia('(prefers-reduced-motion: reduce)').matches) { pintar(alvo); return; }
+      const inicio = performance.now(), dura = 900;
+      (function passo(agora) {
+        const t = Math.min(1, (agora - inicio) / dura);
+        pintar(de + (alvo - de) * (1 - Math.pow(1 - t, 3)));
+        if (t < 1) requestAnimationFrame(passo);
+      })(inicio);
+    }
+    function pintarRelogio(valor) {
+      const digitos = String(Math.round(valor)).padStart(5, '0').split('');
+      $('relogioUsuarios').replaceChildren(...digitos.map(d => el('span', { text: d })));
+    }
+    async function carregarContador() {
+      try {
+        const n = await api('/api/plataforma/numeros');
+        $('cartaoContador').hidden = false;
+        animar('usuarios', n.usuarios, pintarRelogio);
+        const itens = [
+          ['escritorios', 'Escritórios cadastrados'], ['pagantes', 'Pagando'], ['em_teste', 'Em teste grátis'], ['vencidos', 'Vencidos'],
+          ['cortesias', 'Cortesia'], ['com_telegram', 'Com Telegram ligado'], ['pessoas', 'Clientes acompanhados'], ['processos', 'Processos acompanhados'],
+          ['andamentos', 'Andamentos guardados'], ['receita_mensal', 'Receita mensal dos pagantes'],
+        ];
+        if (!$('quadros').children.length)
+          $('quadros').replaceChildren(...itens.map(([chave, rotulo]) => el('div', { class: 'quadro' }, [el('b', { id: 'q_' + chave, text: '0' }), el('span', { text: rotulo })])));
+        itens.forEach(([chave]) => animar(chave, n[chave], v => {
+          $('q_' + chave).textContent = chave === 'receita_mensal' ? reais(v) : Math.round(v).toLocaleString('pt-BR');
+        }));
+        $('contadorHora').textContent = 'Conferido às ' + new Date(n.conferido_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' · atualiza sozinho';
+      } catch (e) { /* quem não é o dono não vê o placar */ }
+    }
+
     function avisarPix(texto, tipo) { const a = $('avisoPix'); a.className = 'aviso ' + (tipo || ''); a.textContent = texto; }
     function mostrarPix(conta) {
       const pg = conta.pagamento || {};
-      $('cartaoPix').hidden = !pg.disponivel;
-      if (!pg.disponivel) return;
+      modoDemonstracao = !!pg.demonstracao;
+      $('cartaoPix').hidden = !pg.disponivel && !modoDemonstracao;
+      if (!pg.disponivel && !modoDemonstracao) return;
+      if (modoDemonstracao && !$('avisoDemo')) {
+        $('formPix').before(el('p', { id: 'avisoDemo', class: 'demo', text: 'Demonstração: é assim que o advogado vê esta tela. Sua conta é a do dono, então nenhuma cobrança é gerada aqui.' }));
+        $('botaoPix').textContent = 'Ver como o Pix aparece';
+      }
       const sel = $('planoPix');
       if (!sel.options.length) {
         (conta.planos || []).forEach(p => sel.appendChild(el('option', { value: p.pessoas ? 'advogado' : 'escritorio', text: p.nome + ' · ' + reais(p.preco) + ' por mês' })));
@@ -194,6 +259,18 @@
     $('formPix').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const botao = $('botaoPix');
+      if (modoDemonstracao) {
+        // Nada é enviado ao servidor: só mostra a aparência da tela de pagamento.
+        const texto = $('planoPix').options[$('planoPix').selectedIndex].text;
+        $('formPix').hidden = true; $('pixPronto').hidden = false;
+        $('pixValor').textContent = 'Plano ' + texto.replace(' por mês', '');
+        $('pixQr').hidden = true;
+        if (!$('qrFalso')) $('pixQr').after(el('div', { id: 'qrFalso', class: 'qrfalso' }, [el('b', { text: 'QR CODE DE DEMONSTRAÇÃO' })]));
+        $('pixCopia').textContent = 'código-de-demonstração-não-é-um-pix-de-verdade';
+        $('pixCopiar').hidden = true;
+        $('pixEspera').textContent = 'Demonstração: nada foi cobrado. Para o advogado, aqui aparece "Aguardando o pagamento" e depois "Pagamento confirmado".';
+        return;
+      }
       botao.disabled = true; avisarPix('Gerando o seu Pix…', '');
       try {
         try { pagamentosAntes = (await api('/api/assinatura/situacao')).pagamentos || 0; } catch (e) { pagamentosAntes = 0; }
@@ -217,6 +294,7 @@
         const me = await api('/api/me');
         const conta = await api('/api/conta');
         mostrarConta(me, conta); mostrarTelegram(conta.telegram || {}); mostrarPix(conta);
+        if (conta.dono_da_plataforma && !window.relogioLigado) { window.relogioLigado = setInterval(carregarContador, 20000); carregarContador(); }
         if (me.conta && me.conta.situacao === 'vencida') {
           $('conta').prepend(el('p', { class: 'aviso erro', text: 'Seu período de uso terminou. Seus dados continuam guardados: renove por Pix aqui embaixo e o acesso volta na hora.' }));
           $('cartaoPix').scrollIntoView({ block: 'start' });

@@ -30,7 +30,9 @@ function registrarRotasDaConta(app, { query, autenticar }) {
         pessoas: parseInt(uso.pessoas), processos: parseInt(uso.processos),
         planos: Object.values(PLANOS),
         telegram: { disponivel: telegram.configurado(), ligado: !!(eu && eu.telegram_chat_id) },
-        pagamento: { disponivel: asaas.configurado() && u.conta_id !== 1 },
+        // O dono não paga: para ele o cartão de Pix aparece só como demonstração, sem gerar cobrança.
+        pagamento: { disponivel: asaas.configurado() && u.conta_id !== 1, demonstracao: u.conta_id === 1 },
+        dono_da_plataforma: u.conta_id === 1 && u.role === 'admin',
       } });
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
   });
@@ -132,6 +134,38 @@ function registrarRotasDaConta(app, { query, autenticar }) {
       console.error('[ASSINATURA] situacao:', e.status || '', e.message);
       res.status(502).json({ success: false, message: 'Não deu para conferir o pagamento agora. Tente de novo em instantes.' });
     }
+  });
+
+  // ── Números da plataforma (só o dono vê): o "contador" da tela de Avisos ───
+  app.get('/api/plataforma/numeros', autenticar, async (req, res) => {
+    try {
+      const u = req.usuario;
+      if (u.conta_id !== 1 || u.role !== 'admin') return res.status(403).json({ success: false, message: 'Acesso negado' });
+      // Conta 1 é a do dono e não entra na contagem de clientes. "Cortesia" = liberada sem prazo, sem pagar.
+      const { rows: [c] } = await query(`
+        SELECT
+          COUNT(*) FILTER (WHERE id <> 1) AS escritorios,
+          COUNT(*) FILTER (WHERE id <> 1 AND status <> 'bloqueada' AND pago_ate > NOW() AND pago_ate < NOW() + INTERVAL '10 years') AS pagantes,
+          COUNT(*) FILTER (WHERE id <> 1 AND status <> 'bloqueada' AND pago_ate >= NOW() + INTERVAL '10 years') AS cortesias,
+          COUNT(*) FILTER (WHERE id <> 1 AND status <> 'bloqueada' AND (pago_ate IS NULL OR pago_ate <= NOW()) AND trial_ate > NOW()) AS em_teste,
+          COUNT(*) FILTER (WHERE id <> 1 AND (status = 'bloqueada' OR GREATEST(COALESCE(trial_ate, 'epoch'), COALESCE(pago_ate, 'epoch')) <= NOW())) AS vencidos,
+          COALESCE(SUM(CASE WHEN id <> 1 AND status <> 'bloqueada' AND pago_ate > NOW() AND pago_ate < NOW() + INTERVAL '10 years'
+                            THEN CASE WHEN plano = 'escritorio' THEN ${PLANOS.escritorio.preco} ELSE ${PLANOS.advogado.preco} END ELSE 0 END), 0) AS receita_mensal
+        FROM contas`);
+      const { rows: [n] } = await query(`
+        SELECT (SELECT COUNT(*) FROM usuarios WHERE ativo = 1) AS usuarios,
+               (SELECT COUNT(*) FROM usuarios WHERE ativo = 1 AND telegram_chat_id IS NOT NULL) AS com_telegram,
+               (SELECT COUNT(*) FROM pessoas WHERE ativo = 1) AS pessoas,
+               (SELECT COUNT(*) FROM processos) AS processos,
+               (SELECT COUNT(*) FROM movimentacoes) AS andamentos`);
+      const num = (v) => parseInt(v) || 0;
+      res.json({ success: true, data: {
+        usuarios: num(n.usuarios), escritorios: num(c.escritorios), pagantes: num(c.pagantes), em_teste: num(c.em_teste),
+        cortesias: num(c.cortesias), vencidos: num(c.vencidos), receita_mensal: Number(c.receita_mensal) || 0,
+        com_telegram: num(n.com_telegram), pessoas: num(n.pessoas), processos: num(n.processos), andamentos: num(n.andamentos),
+        conferido_em: new Date().toISOString(),
+      } });
+    } catch (e) { res.status(500).json({ success: false, message: e.message }); }
   });
 }
 
