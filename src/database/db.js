@@ -392,6 +392,13 @@ async function initSchema() {
     await query(`INSERT INTO contas (id, nome, email, status) VALUES (1, $1, $2, 'ativa') ON CONFLICT (id) DO NOTHING`,
       [process.env.USER_NAME || 'WENRRY JOSE RODRIGUES', adminEmail || null]);
     await query(`SELECT setval(pg_get_serial_sequence('contas', 'id'), GREATEST((SELECT MAX(id) FROM contas), 1))`);
+    // Usuários comuns que já existiam e estão ativos não viam os processos do dono; para continuar
+    // assim, cada um ganha um espaço próprio e vazio (cortesia, sem prazo).
+    const { rows: comuns } = await query(`SELECT id, nome, email FROM usuarios WHERE role <> 'admin' AND ativo = 1 AND conta_id IS NULL`);
+    for (const u of comuns) {
+      const { rows: [c] } = await query(`INSERT INTO contas (nome, email, status, pago_ate) VALUES ($1, $2, 'ativa', '2099-12-31') RETURNING id`, [u.nome, u.email]);
+      await query(`UPDATE usuarios SET conta_id = $1 WHERE id = $2`, [c.id, u.id]);
+    }
     for (const tabela of ['usuarios', 'pessoas', 'tarefas', 'webhooks'])
       await query(`UPDATE ${tabela} SET conta_id = 1 WHERE conta_id IS NULL`);
     await query(`INSERT INTO conta_processos (conta_id, processo_id, observacoes)
