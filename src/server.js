@@ -40,6 +40,36 @@ function conferirSenha(senha, guardada) {
   return { ok: iguais(hash, hashHex), antiga: false };
 }
 
+// Email do sistema (senha temporária). Primeiro pela conta que já envia os avisos (entrega para qualquer
+// destinatário); se não estiver configurada ou falhar, pelo Resend (que no plano grátis só entrega ao dono).
+async function enviarEmail({ para, assunto, html }) {
+  const erros = [];
+  if (process.env.EMAIL_USER && process.env.EMAIL_PASSWORD) {
+    try {
+      const transporte = require('nodemailer').createTransport({
+        service: 'gmail',
+        auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASSWORD },
+        connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000,
+      });
+      await transporte.sendMail({ from: '"JudicialMonitor" <' + process.env.EMAIL_USER + '>', to: para, subject: assunto, html });
+      return 'conta de avisos';
+    } catch (e) { erros.push('conta de avisos: ' + e.message); }
+  }
+  if (process.env.RESEND_API_KEY) {
+    try {
+      const corpo = JSON.stringify({ from: 'JudicialMonitor <onboarding@resend.dev>', to: [para], subject: assunto, html });
+      await new Promise((resolve, reject) => {
+        const r = require('https').request({ hostname: 'api.resend.com', path: '/emails', method: 'POST', headers: { 'Authorization': `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(corpo) } }, (resp) => {
+          let d = ''; resp.on('data', c => d += c); resp.on('end', () => resp.statusCode < 300 ? resolve(d) : reject(new Error('Resend ' + resp.statusCode)));
+        });
+        r.on('error', reject); r.write(corpo); r.end();
+      });
+      return 'Resend';
+    } catch (e) { erros.push('Resend: ' + e.message); }
+  }
+  throw new Error(erros.length ? erros.join(' | ') : 'nenhum serviço de email configurado');
+}
+
 function senhaTemporaria() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#!';
   let s = '';
@@ -225,17 +255,9 @@ app.post('/api/recuperar-senha', async (req, res) => {
     const novaSenha = senhaTemporaria();
     const destinatario = u.email || process.env.EMAIL_TO || '';
     if (!destinatario) return res.status(500).json({ success: false, message: 'Nenhum email configurado para este usuário' });
-    const resendKey = process.env.RESEND_API_KEY;
-    if (!resendKey) return res.status(500).json({ success: false, message: 'Serviço de email não configurado.' });
-    const https = require('https');
     const emailHtml = `<div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto"><div style="background:#1e40af;padding:20px;border-radius:12px 12px 0 0;text-align:center"><h2 style="color:white;margin:0">🔑 Recuperação de Senha</h2><p style="color:rgba(255,255,255,.85);margin:6px 0 0">JudicialMonitor</p></div><div style="background:white;padding:24px;border-radius:0 0 12px 12px"><p>Olá, <strong>${u.nome}</strong>!</p><p>Sua nova senha temporária é:</p><div style="background:#f1f5f9;padding:16px;border-radius:8px;text-align:center;font-size:28px;font-weight:bold;letter-spacing:6px;color:#1e40af;margin:16px 0">${novaSenha}</div><p>Login: <code style="background:#f1f5f9;padding:2px 6px;border-radius:4px">${u.usuario}</code></p><p style="color:#64748b;font-size:13px">Por segurança, altere sua senha após o primeiro acesso.</p><a href="https://juds.wcom.udi.br" style="display:block;background:#1e40af;color:white;text-align:center;padding:12px;border-radius:8px;text-decoration:none;font-weight:bold;margin-top:16px">Acessar JudicialMonitor</a></div></div>`;
-    const body = JSON.stringify({ from: 'JudicialMonitor <onboarding@resend.dev>', to: [destinatario], subject: '🔑 Recuperação de Senha — JudicialMonitor', html: emailHtml });
-    await new Promise((resolve, reject) => {
-      const req = https.request({ hostname: 'api.resend.com', path: '/emails', method: 'POST', headers: { 'Authorization': `Bearer ${resendKey}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (r) => {
-        let d = ''; r.on('data', c => d += c); r.on('end', () => r.statusCode < 300 ? resolve(d) : reject(new Error('Resend erro ' + r.statusCode + ': ' + d)));
-      });
-      req.on('error', reject); req.write(body); req.end();
-    });
+    const via = await enviarEmail({ para: destinatario, assunto: '🔑 Recuperação de Senha — JudicialMonitor', html: emailHtml });
+    console.log(`[RECUPERAR-SENHA] email enviado (${via})`);
     // Só troca a senha depois que o email saiu; se o envio falhar, a senha antiga continua valendo.
     await query(`UPDATE usuarios SET senha = $1 WHERE id = $2`, [protegerSenha(novaSenha), u.id]);
     await query(`DELETE FROM sessoes WHERE usuario_id = $1`, [u.id]);
@@ -770,6 +792,13 @@ app.get('*', (req, res) => {
 
 async function start() {
   await initSchema();
+
+  // Diagnóstico (não envia nada): a conta de email dos avisos consegue conectar daqui?
+  if (process.env.EMAIL_USER && process.env.EMAIL_PASSWORD) {
+    require('nodemailer').createTransport({ service: 'gmail', auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASSWORD }, connectionTimeout: 15000, greetingTimeout: 15000 })
+      .verify().then(() => console.log('[EMAIL] conta de avisos: conexão OK'))
+      .catch(e => console.error('[EMAIL] conta de avisos: conexão FALHOU —', e.code || e.message));
+  } else console.log('[EMAIL] conta de avisos: não configurada');
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`\n🏛️  JudicialMonitor Backend rodando na porta ${PORT}`);
