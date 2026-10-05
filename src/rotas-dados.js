@@ -3,6 +3,7 @@
 // andamentos públicos) pode ser compartilhado entre contas; o vínculo, as observações e o "lido" são
 // de cada conta (tabela conta_processos).
 module.exports = function registrarRotasDeDados(app, { query, autenticar, isAdmin, verificarPessoaAgora }) {
+  const { limiteDePessoas } = require('./rotas-conta');
   const contaDe = (req) => req.usuario.conta_id;
   const ehPlataforma = (req) => isAdmin(req) && contaDe(req) === 1;
   const ORDEM_RISCO = `CASE p.risco WHEN 'vermelho' THEN 1 WHEN 'amarelo' THEN 2 WHEN 'verde' THEN 3 ELSE 4 END`;
@@ -31,6 +32,11 @@ module.exports = function registrarRotasDeDados(app, { query, autenticar, isAdmi
       const cpfLimpo = String(cpf).replace(/\D/g, '');
       const { rows: ja } = await query(`SELECT id FROM pessoas WHERE conta_id = $1 AND cpf = $2 AND ativo = 1`, [contaDe(req), cpfLimpo]);
       if (ja.length) return res.status(400).json({ success: false, message: 'CPF já cadastrado' });
+      const limite = limiteDePessoas(req.usuario);
+      if (limite !== null) {
+        const { rows: [q] } = await query(`SELECT COUNT(*) AS n FROM pessoas WHERE conta_id = $1 AND ativo = 1`, [contaDe(req)]);
+        if (parseInt(q.n) >= limite) return res.status(400).json({ success: false, codigo: 'LIMITE_PLANO', message: `Seu plano acompanha até ${limite} clientes. Para acompanhar mais, mude para o plano Escritório.` });
+      }
       const oabLimpa = String(oab || '').replace(/\D/g, '') || null;
       const { rows } = await query(
         `INSERT INTO pessoas (nome, cpf, email, oab, uf_oab, conta_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,

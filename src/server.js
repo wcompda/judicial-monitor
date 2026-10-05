@@ -54,7 +54,7 @@ async function autenticar(req, res, next) {
   if (!token) return res.status(401).json({ success: false, message: 'Não autorizado' });
   const { rows } = await query(
     `SELECT s.*, u.role, u.pessoas_ids, u.nome as usuario_nome, u.usuario as usuario_login, u.ativo as usuario_ativo,
-            COALESCE(u.conta_id, 1) as conta_id, c.nome as conta_nome, c.status as conta_status,
+            COALESCE(u.conta_id, 1) as conta_id, c.nome as conta_nome, c.status as conta_status, c.plano as conta_plano,
             c.trial_ate, c.pago_ate
      FROM sessoes s
      LEFT JOIN usuarios u ON u.id = s.usuario_id
@@ -291,6 +291,7 @@ app.get('/api/me', autenticar, async (req, res) => {
 // ── Dados da conta (pessoas, processos, radar, tarefas…) ───────────────────────
 
 require('./rotas-dados')(app, { query, autenticar, isAdmin, verificarPessoaAgora });
+require('./rotas-conta').registrarRotasDaConta(app, { query, autenticar });
 
 app.get('/api/health', (req, res) => {
   res.json({ success: true, timestamp: new Date().toISOString(), version: '2.3.0-contas', db: 'postgresql' });
@@ -319,6 +320,11 @@ async function start() {
   cron.schedule(`0 */${INTERVALO_HORAS} * * *`, () => {
     verificarProcessos().catch(console.error);
   });
+
+  // Recado das 8h e das 18h (horário de Brasília) para cada escritório, com novidade ou sem.
+  cron.schedule('0 8,18 * * *', () => {
+    require('./services/resumo').enviarResumos().catch(e => console.error('[RESUMO]', e.message));
+  }, { timezone: 'America/Sao_Paulo' });
 
   setTimeout(() => verificarProcessos().catch(console.error), 5000);
 }

@@ -156,12 +156,31 @@ async function dispararWebhooks(evento, payload, contaId = 1) {
   } catch {}
 }
 
+// Telegram (grátis): vai para os usuários do escritório da pessoa que ligaram a conversa com o bot.
+async function sendTelegram({ processo, movimentacao, risco, pessoa }) {
+  try {
+    const { query } = require('../database/db');
+    const cor = RISK_COLORS[risco] || RISK_COLORS.azul;
+    const texto = [
+      cor.emoji + ' ' + cor.label,
+      (pessoa && pessoa.nome) ? 'Pessoa: ' + pessoa.nome : null,
+      'Processo: ' + processo.numero + ' (' + processo.tribunal + ')',
+      '',
+      String((movimentacao && movimentacao.descricao) || '').slice(0, 900),
+      '',
+      'Abrir o painel: https://juds.wcom.udi.br',
+    ].filter(l => l !== null).join('\n');
+    await require('./telegram').enviarParaConta(query, parseInt(pessoa && pessoa.conta_id) || 1, texto);
+  } catch (e) { console.error('[TELEGRAM] aviso falhou:', e.message); }
+}
+
 async function notificar(dados) {
   const evento = dados.risco === 'vermelho' ? 'bloqueio' :
     dados.movimentacao?.ia?.alvara_determinado ? 'alvara' :
     dados.movimentacao?.descricao?.toLowerCase().includes('sentença') ? 'sentenca' : 'movimentacao';
   await Promise.all([
     sendEmail(dados),
+    sendTelegram(dados),
     sendSMS(dados),
     sendWhatsApp(dados),
     dispararWebhooks(evento, { processo: dados.processo?.numero, risco: dados.risco, tribunal: dados.processo?.tribunal }, parseInt(dados.pessoa?.conta_id) || 1),
