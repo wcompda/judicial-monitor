@@ -105,7 +105,8 @@ app.post('/api/login', async (req, res) => {
     }
 
     const { rows } = await query(
-      `SELECT * FROM usuarios WHERE usuario = $1 AND ativo = 1`, [usuario.toLowerCase().trim()]
+      // Aceita o nome de usuário ou o email do cadastro (quem se cadastra costuma tentar o email).
+      `SELECT * FROM usuarios WHERE (usuario = $1 OR LOWER(email) = $1) AND ativo = 1 ORDER BY (usuario = $1) DESC, id LIMIT 1`, [usuario.toLowerCase().trim()]
     );
     const conf = rows.length ? conferirSenha(senha || '', rows[0].senha) : { ok: false };
     if (!conf.ok)
@@ -251,7 +252,7 @@ app.post('/api/recuperar-senha', async (req, res) => {
     if (Date.now() - (pedidosDeSenha.get(chave) || 0) < 10 * 60 * 1000)
       return res.status(429).json({ success: false, message: 'Pedido já feito há pouco. Confira seu email ou tente de novo em 10 minutos.' });
     pedidosDeSenha.set(chave, Date.now());
-    const { rows } = await query(`SELECT id, nome, usuario, email, COALESCE(conta_id, 1) AS conta_id FROM usuarios WHERE usuario = $1 AND ativo = 1`, [usuario.toLowerCase().trim()]);
+    const { rows } = await query(`SELECT id, nome, usuario, email, COALESCE(conta_id, 1) AS conta_id FROM usuarios WHERE (usuario = $1 OR LOWER(email) = $1) AND ativo = 1 ORDER BY (usuario = $1) DESC, id LIMIT 1`, [usuario.toLowerCase().trim()]);
     if (rows.length === 0) return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     const u = rows[0];
     const novaSenha = senhaTemporaria();
