@@ -1,6 +1,7 @@
 // Situação da conta (plano, prazo, uso) e ligação do Telegram de cada usuário.
 const crypto = require('crypto');
 const telegram = require('./services/telegram');
+const asaas = require('./services/asaas');
 
 // Planos do Juds Brasil (decisão do dono em 05/10/2026). "pessoas" = clientes monitorados; null = sem limite.
 const PLANOS = {
@@ -29,6 +30,7 @@ function registrarRotasDaConta(app, { query, autenticar }) {
         pessoas: parseInt(uso.pessoas), processos: parseInt(uso.processos),
         planos: Object.values(PLANOS),
         telegram: { disponivel: telegram.configurado(), ligado: !!(eu && eu.telegram_chat_id) },
+        pagamento: { disponivel: asaas.configurado() && u.conta_id !== 1 },
       } });
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
   });
@@ -74,6 +76,62 @@ function registrarRotasDaConta(app, { query, autenticar }) {
         ? `Pronto, ${rows[0].nome}! Você vai receber aqui os avisos dos seus processos e o recado das 8h e das 18h.`
         : 'Este código não vale mais. Abra o painel do Juds Brasil e toque de novo em "Ligar o Telegram".');
     } catch (e) { console.error('[TELEGRAM] webhook:', e.message); }
+  });
+
+  // ── Assinatura por Pix (Asaas) ─────────────────────────────────────────────
+  const ultimoPedidoDePix = new Map(); // um pedido por conta a cada 15 s
+  const INTERVALO_PIX = parseInt(process.env.PIX_INTERVALO_MS || '15000');
+
+  async function contaCompleta(id) {
+    const { rows } = await query(`SELECT * FROM contas WHERE id = $1`, [id]);
+    return rows[0];
+  }
+
+  // Confere no Asaas o que já foi pago e atualiza a validade e o plano da conta.
+  async function atualizarPelaAssinatura(conta) {
+    const fimDoTeste = conta.trial_ate ? new Date(new Date(conta.trial_ate).getTime() - 3 * 3600e3).toISOString().slice(0, 10) : null;
+    const s = await asaas.situacaoDaConta(conta.id, fimDoTeste);
+    if (!s.pagoAte) return { pago: false, pagamentos: 0 };
+    const plano = s.ultimoValor >= PLANOS.escritorio.preco - 0.01 ? 'escritorio' : 'advogado';
+    // Vale até o fim do dia (horário de Brasília) da data calculada.
+    await query(`UPDATE contas SET pago_ate = ($1::date + INTERVAL '1 day' + INTERVAL '3 hours'), plano = $2,
+                 status = CASE WHEN status = 'bloqueada' THEN status ELSE 'ativa' END WHERE id = $3`, [s.pagoAte, plano, conta.id]);
+    return { pago: s.pagoAte >= asaas.hoje(), pagamentos: s.pagamentos, valida_ate: s.pagoAte, plano: PLANOS[plano].nome };
+  }
+
+  app.post('/api/assinatura/pix', autenticar, async (req, res) => {
+    try {
+      if (!asaas.configurado()) return res.status(503).json({ success: false, message: 'O pagamento ainda não foi ativado nesta plataforma.' });
+      const u = req.usuario;
+      if (u.conta_id === 1) return res.status(400).json({ success: false, message: 'A conta do dono da plataforma não tem cobrança.' });
+      const plano = PLANOS[req.body.plano];
+      if (!plano) return res.status(400).json({ success: false, message: 'Escolha o plano Advogado ou Escritório.' });
+      if (Date.now() - (ultimoPedidoDePix.get(u.conta_id) || 0) < INTERVALO_PIX) return res.status(429).json({ success: false, message: 'Aguarde alguns segundos e tente de novo.' });
+      ultimoPedidoDePix.set(u.conta_id, Date.now());
+      const conta = await contaCompleta(u.conta_id);
+      const pix = await asaas.gerarPix(conta, plano, { nome: req.body.nome, cpf: req.body.cpf });
+      if (pix.clienteId && pix.clienteId !== conta.asaas_customer_id)
+        await query(`UPDATE contas SET asaas_customer_id = $1 WHERE id = $2`, [pix.clienteId, conta.id]);
+      res.json({ success: true, data: { id: pix.id, valor: pix.valor, plano: plano.nome, qr: pix.qr || null, copia: pix.copia || null, url: pix.url || null } });
+    } catch (e) {
+      if (e.status === 400) {
+        const d = e.msg || (e.detalhe && e.detalhe.errors && e.detalhe.errors[0] && e.detalhe.errors[0].description);
+        return res.status(400).json({ success: false, message: d || 'O Asaas recusou os dados. Confira o nome e o CPF ou CNPJ.' });
+      }
+      console.error('[ASSINATURA] pix:', e.status || '', e.message);
+      res.status(502).json({ success: false, message: 'Não deu para gerar o Pix agora. Tente de novo em instantes.' });
+    }
+  });
+
+  app.get('/api/assinatura/situacao', autenticar, async (req, res) => {
+    try {
+      if (!asaas.configurado()) return res.status(503).json({ success: false, message: 'O pagamento ainda não foi ativado nesta plataforma.' });
+      if (req.usuario.conta_id === 1) return res.json({ success: true, data: { pago: true, dona: true } });
+      res.json({ success: true, data: await atualizarPelaAssinatura(await contaCompleta(req.usuario.conta_id)) });
+    } catch (e) {
+      console.error('[ASSINATURA] situacao:', e.status || '', e.message);
+      res.status(502).json({ success: false, message: 'Não deu para conferir o pagamento agora. Tente de novo em instantes.' });
+    }
   });
 }
 

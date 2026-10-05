@@ -30,6 +30,9 @@
     .plano.meu { border: 2px solid #1e40af; }
     .preco { font-size: 24px; font-weight: 800; }
     .voltar { display: block; text-align: center; color: #fff; font-weight: 600; margin-top: 4px; }
+    label { display: block; font-size: 13px; color: #475569; margin: 10px 0 4px; }
+    input, select { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #eef2ff; font-size: 15px; font-family: inherit; }
+    input:focus, select:focus { outline: 3px solid #93c5fd; outline-offset: 1px; }
   </style>
 </head>
 <body>
@@ -55,6 +58,31 @@
     <section class="cartao">
       <h2>💳 Planos</h2>
       <div id="planos" class="planos"></div>
+    </section>
+
+    <section class="cartao" id="cartaoPix" hidden>
+      <h2>🧾 Assinar ou renovar por Pix</h2>
+      <p>Cada pagamento vale 30 dias. Se você pagar antes de vencer, os dias que sobravam continuam valendo.</p>
+      <form id="formPix" novalidate>
+        <label for="planoPix">Plano</label>
+        <select id="planoPix"></select>
+        <div id="dadosPix">
+          <label for="nomePix">Nome ou razão social</label>
+          <input id="nomePix" autocomplete="name" maxlength="80" />
+          <label for="cpfPix">CPF ou CNPJ de quem paga</label>
+          <input id="cpfPix" inputmode="numeric" autocomplete="off" maxlength="18" placeholder="Só números" />
+        </div>
+        <button type="submit" id="botaoPix">Gerar o Pix</button>
+      </form>
+      <div id="pixPronto" hidden>
+        <p><b id="pixValor"></b></p>
+        <img id="pixQr" alt="QR Code do Pix" style="display:block;width:220px;max-width:100%;margin:8px auto" />
+        <p>Ou copie o código e cole no aplicativo do seu banco:</p>
+        <div class="codigo" id="pixCopia"></div>
+        <button type="button" class="leve" id="pixCopiar">Copiar o código</button>
+        <p class="aviso" id="pixEspera" role="status">Aguardando o pagamento… esta tela confere sozinha.</p>
+      </div>
+      <div id="avisoPix" class="aviso" role="status"></div>
     </section>
   </main>
   <a class="voltar" href="/">Voltar ao painel</a>
@@ -138,18 +166,61 @@
     }
     function avisar(texto, tipo) { const a = $('avisoTg'); a.className = 'aviso ' + (tipo || ''); a.textContent = texto; }
 
+    // ── Pix ──
+    let conferindo = null;
+    function avisarPix(texto, tipo) { const a = $('avisoPix'); a.className = 'aviso ' + (tipo || ''); a.textContent = texto; }
+    function mostrarPix(conta) {
+      const pg = conta.pagamento || {};
+      $('cartaoPix').hidden = !pg.disponivel;
+      if (!pg.disponivel) return;
+      const sel = $('planoPix');
+      if (!sel.options.length) {
+        (conta.planos || []).forEach(p => sel.appendChild(el('option', { value: p.pessoas ? 'advogado' : 'escritorio', text: p.nome + ' · ' + reais(p.preco) + ' por mês' })));
+        sel.value = conta.plano === 'Escritório' ? 'escritorio' : 'advogado';
+      }
+    }
+    async function conferirPagamento() {
+      try {
+        const s = await api('/api/assinatura/situacao');
+        if (s.pago && s.pagamentos > pagamentosAntes) {
+          clearInterval(conferindo); conferindo = null;
+          $('pixEspera').className = 'aviso bom';
+          $('pixEspera').textContent = 'Pagamento confirmado! Sua conta vale até ' + s.valida_ate.split('-').reverse().join('/') + '.';
+          setTimeout(() => location.reload(), 2500);
+        }
+      } catch (e) { /* tenta de novo no próximo ciclo */ }
+    }
+    let pagamentosAntes = 0;
+    $('formPix').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const botao = $('botaoPix');
+      botao.disabled = true; avisarPix('Gerando o seu Pix…', '');
+      try {
+        try { pagamentosAntes = (await api('/api/assinatura/situacao')).pagamentos || 0; } catch (e) { pagamentosAntes = 0; }
+        const d = await api('/api/assinatura/pix', { method: 'POST', body: JSON.stringify({ plano: $('planoPix').value, nome: $('nomePix').value.trim(), cpf: $('cpfPix').value }) });
+        $('formPix').hidden = true; $('pixPronto').hidden = false; avisarPix('', '');
+        $('pixValor').textContent = 'Plano ' + d.plano + ' · ' + reais(d.valor);
+        if (d.qr) $('pixQr').src = 'data:image/png;base64,' + d.qr; else $('pixQr').hidden = true;
+        $('pixCopia').textContent = d.copia || 'O código ainda não ficou pronto. Atualize a página em alguns segundos.';
+        if (!conferindo) conferindo = setInterval(conferirPagamento, 5000);
+      } catch (e) { avisarPix(e.message, 'erro'); botao.disabled = false; }
+    });
+    $('pixCopiar').addEventListener('click', async () => {
+      const texto = $('pixCopia').textContent;
+      try { await navigator.clipboard.writeText(texto); $('pixCopiar').textContent = 'Código copiado'; }
+      catch (e) { const r = document.createRange(); r.selectNodeContents($('pixCopia')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $('pixCopiar').textContent = 'Selecionado: copie com Ctrl+C'; }
+    });
+
     async function carregar() {
       if (!token) { location.href = '/login'; return; }
       try {
         const me = await api('/api/me');
-        if (me.conta && me.conta.situacao === 'vencida') {
-          $('conta').replaceChildren(linha('Situação', el('b', {}, [el('span', { class: 'selo ruim', text: 'Período encerrado' })])),
-            el('p', { text: 'Seu período de uso terminou. Fale com a WCOM para liberar o acesso; seus dados continuam guardados.' }));
-          $('telegram').textContent = 'Disponível quando a conta estiver liberada.';
-          return;
-        }
         const conta = await api('/api/conta');
-        mostrarConta(me, conta); mostrarTelegram(conta.telegram || {});
+        mostrarConta(me, conta); mostrarTelegram(conta.telegram || {}); mostrarPix(conta);
+        if (me.conta && me.conta.situacao === 'vencida') {
+          $('conta').prepend(el('p', { class: 'aviso erro', text: 'Seu período de uso terminou. Seus dados continuam guardados: renove por Pix aqui embaixo e o acesso volta na hora.' }));
+          $('cartaoPix').scrollIntoView({ block: 'start' });
+        }
       } catch (e) { $('conta').textContent = e.message; }
     }
     carregar();

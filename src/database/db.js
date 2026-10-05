@@ -384,6 +384,7 @@ async function initSchema() {
     await query(`ALTER TABLE ${tabela} ADD COLUMN IF NOT EXISTS conta_id INTEGER`);
   await query(`ALTER TABLE contas ADD COLUMN IF NOT EXISTS plano TEXT DEFAULT 'advogado'`);
   await query(`ALTER TABLE contas ADD COLUMN IF NOT EXISTS ultimo_resumo_em TIMESTAMPTZ`);
+  await query(`ALTER TABLE contas ADD COLUMN IF NOT EXISTS asaas_customer_id TEXT`);
   await query(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telegram_chat_id TEXT`);
   await query(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telegram_codigo TEXT`);
   // Primeira vez: tudo o que já existia passa a ser da conta 1 (a do dono da plataforma).
