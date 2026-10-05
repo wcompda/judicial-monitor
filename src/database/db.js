@@ -361,6 +361,41 @@ async function initSchema() {
   );
   console.log(`[DB] Admin sincronizado: ${adminUser}`);
 
+  // ── Contas (um escritório por cliente) ─────────────────────────────────────
+  // Cada conta só enxerga as próprias pessoas, usuários, tarefas e os processos ligados a ela.
+  await query(`CREATE TABLE IF NOT EXISTS contas (
+    id SERIAL PRIMARY KEY,
+    nome TEXT NOT NULL,
+    email TEXT,
+    status TEXT DEFAULT 'trial',
+    trial_ate TIMESTAMPTZ,
+    pago_ate TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await query(`CREATE TABLE IF NOT EXISTS conta_processos (
+    conta_id INTEGER NOT NULL REFERENCES contas(id),
+    processo_id TEXT NOT NULL REFERENCES processos(id) ON DELETE CASCADE,
+    observacoes TEXT DEFAULT '',
+    lido_em TIMESTAMPTZ DEFAULT NOW(),
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (conta_id, processo_id)
+  )`);
+  for (const tabela of ['usuarios', 'pessoas', 'tarefas', 'webhooks'])
+    await query(`ALTER TABLE ${tabela} ADD COLUMN IF NOT EXISTS conta_id INTEGER`);
+  // Primeira vez: tudo o que já existia passa a ser da conta 1 (a do dono da plataforma).
+  const { rows: jaMigrou } = await query(`SELECT 1 FROM config WHERE chave = 'migracao_contas'`);
+  if (!jaMigrou.length) {
+    await query(`INSERT INTO contas (id, nome, email, status) VALUES (1, $1, $2, 'ativa') ON CONFLICT (id) DO NOTHING`,
+      [process.env.USER_NAME || 'WENRRY JOSE RODRIGUES', adminEmail || null]);
+    await query(`SELECT setval(pg_get_serial_sequence('contas', 'id'), GREATEST((SELECT MAX(id) FROM contas), 1))`);
+    for (const tabela of ['usuarios', 'pessoas', 'tarefas', 'webhooks'])
+      await query(`UPDATE ${tabela} SET conta_id = 1 WHERE conta_id IS NULL`);
+    await query(`INSERT INTO conta_processos (conta_id, processo_id, observacoes)
+                 SELECT 1, id, COALESCE(observacoes, '') FROM processos ON CONFLICT DO NOTHING`);
+    await query(`INSERT INTO config (chave, valor) VALUES ('migracao_contas', $1)`, [new Date().toISOString()]);
+    console.log('[DB] Contas: dados existentes ligados à conta 1.');
+  }
+
   // Config padrão
   await query(`INSERT INTO config (chave, valor) VALUES ('ultima_verificacao', $1) ON CONFLICT DO NOTHING`, [new Date(0).toISOString()]);
   await query(`INSERT INTO config (chave, valor) VALUES ('intervalo_horas', '3') ON CONFLICT DO NOTHING`);
@@ -369,7 +404,7 @@ async function initSchema() {
   const userCpf = process.env.USER_CPF || '';
   const { rows } = await query(`SELECT id FROM pessoas WHERE cpf = $1`, [userCpf]);
   if (rows.length === 0 && userCpf) {
-    await query(`INSERT INTO pessoas (nome, cpf, email) VALUES ($1, $2, $3)`, [
+    await query(`INSERT INTO pessoas (nome, cpf, email, conta_id) VALUES ($1, $2, $3, 1)`, [
       process.env.USER_NAME || 'WENRRY JOSE RODRIGUES',
       userCpf,
       process.env.EMAIL_TO || ''
@@ -388,6 +423,7 @@ async function initSchema() {
       ['tjmg-5009135-71.2021.8.13.0035','5009135-71.2021.8.13.0035','TJMG','Procedimento Comum Civel','Seguro - Reclamacao contra Tokio Marine e Bradesco Auto','Em andamento','amarelo','2026-06-01','2021-03-15','[{"polo":"ATIVO","nome":"WENRRY JOSE RODRIGUES"},{"polo":"ATIVO","nome":"WCOMTEC LTDA"},{"polo":"PASSIVO","nome":"TOKIO MARINE SEGURADORA S.A."},{"polo":"PASSIVO","nome":"BRADESCO AUTO/RE COMPANHIA DE SEGUROS"}]',0],
     ];
     for (const p of processos) await query(ins, p);
+    await query(`INSERT INTO conta_processos (conta_id, processo_id) SELECT 1, id FROM processos ON CONFLICT DO NOTHING`);
     console.log('[DB] 4 processos padrão inseridos no PostgreSQL.');
   }
 

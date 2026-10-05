@@ -6,12 +6,23 @@ const { notificar } = require('./notifications');
 const { buscarContratos } = require('./pncp');
 const { buscarComunicacoes, normalizarComunicacao, parteConfere } = require('./djen');
 
+// Pessoas monitoradas de contas liberadas (a conta 1 sempre; as outras enquanto durar o teste ou o período pago).
+const PESSOAS_ATIVAS = `
+  SELECT p.*, COALESCE(p.conta_id, 1) AS conta_id, c.email AS conta_email
+  FROM pessoas p LEFT JOIN contas c ON c.id = COALESCE(p.conta_id, 1)
+  WHERE p.ativo = 1 AND (COALESCE(p.conta_id, 1) = 1 OR (c.status <> 'bloqueada' AND GREATEST(COALESCE(c.trial_ate, 'epoch'), COALESCE(c.pago_ate, 'epoch')) > NOW()))
+  ORDER BY p.id`;
+
+function vincular(contaId, processoId) {
+  return query(`INSERT INTO conta_processos (conta_id, processo_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [parseInt(contaId) || 1, processoId]);
+}
+
 async function verificarProcessos() {
   console.log(`\n[CHECKER] Iniciando verificação — ${new Date().toLocaleString('pt-BR')}`);
 
-  let { rows: pessoas } = await query(`SELECT * FROM pessoas WHERE ativo = 1`);
+  let { rows: pessoas } = await query(PESSOAS_ATIVAS);
   if (pessoas.length === 0) {
-    pessoas = [{ nome: process.env.USER_NAME || 'WENRRY JOSE RODRIGUES', cpf: process.env.USER_CPF || '', email: process.env.EMAIL_TO || '' }];
+    pessoas = [{ nome: process.env.USER_NAME || 'WENRRY JOSE RODRIGUES', cpf: process.env.USER_CPF || '', email: process.env.EMAIL_TO || '', conta_id: 1 }];
   }
 
   let totalProcessos = 0;
@@ -45,6 +56,7 @@ async function verificarProcessos() {
               mov.nome || mov.descricao || 'Registro inicial', risco]);
         }
 
+        await vincular(pessoa.conta_id, p.id);
         console.log(`  [NOVO] ${p.numero} — ${p.tribunal}`);
 
       } else {
@@ -120,7 +132,7 @@ async function verificarProcessos() {
   }
 
   // ── Motor DataJud por número: atualiza os processos já cadastrados ──────
-  try { await atualizarCadastradosPorNumero(pessoas[0]); }
+  try { await atualizarCadastradosPorNumero(); }
   catch (e) { console.error('  [DATAJUD-NUMERO] falhou:', e.message); }
 
   // ── Contratos PNCP + Portal da Transparência ────────────────────────────
@@ -136,6 +148,7 @@ async function verificarProcessos() {
         ON CONFLICT (id) DO UPDATE SET ultima_movimentacao=$7, situacao=$6, updated_at=NOW()
       `, [c.id, c.numero, c.tribunal, c.classe, c.assunto, c.situacao,
           c.ultima_movimentacao, c.data_distribuicao, c.partes, c.valor_causa]);
+      await vincular(1, c.id);
     }
     console.log(`  [CONTRATOS] ${contratos.length} contrato(s) sincronizado(s)`);
     totalProcessos += contratos.length;
@@ -163,7 +176,9 @@ function verificarDJENEmFila(pessoas) {
 // Busca imediata para uma pessoa recém-cadastrada (não espera a próxima rodada agendada).
 async function verificarPessoaAgora(pessoa) {
   console.log(`[CHECKER] Busca imediata no Diário — ${pessoa.nome}`);
-  return verificarDJENEmFila([pessoa]);
+  // Recarrega com o email da conta, para o aviso ir ao escritório certo.
+  const { rows } = pessoa.id ? await query(`SELECT p.*, COALESCE(p.conta_id, 1) AS conta_id, c.email AS conta_email FROM pessoas p LEFT JOIN contas c ON c.id = COALESCE(p.conta_id, 1) WHERE p.id = $1`, [pessoa.id]) : { rows: [] };
+  return verificarDJENEmFila([rows[0] || pessoa]);
 }
 
 // Lê o Diário de Justiça Eletrônico Nacional para cada pessoa (nome) e, se houver, OAB.
@@ -212,6 +227,7 @@ async function verificarDJEN(pessoas) {
           console.log(`  [DJEN][NOVO] ${c.numero} — ${c.tribunal}`);
         }
         const processoId = rows[0].id;
+        await vincular(pessoa.conta_id, processoId);
         vistos++;
 
         const { rows: existe } = await query(
@@ -252,7 +268,7 @@ async function verificarDJEN(pessoas) {
 }
 
 // Atualiza pelo número cada processo judicial já cadastrado (não depende da busca por nome).
-async function atualizarCadastradosPorNumero(pessoa) {
+async function atualizarCadastradosPorNumero() {
   const { rows: cadastrados } = await query(`SELECT id, numero, tribunal FROM processos WHERE tribunal ~ '^(TJ|TRT|TRF|TST|STJ|TRE|TSE|STM|TJM)'`);
   let novasTotal = 0;
   for (const p of cadastrados) {
@@ -275,7 +291,10 @@ async function atualizarCadastradosPorNumero(pessoa) {
       novasTotal++;
       if (recente && (risco === 'vermelho' || risco === 'amarelo' || risco === 'verde')) {
         try {
-          await notificar({ processo: p, movimentacao: mov, risco, pessoa });
+          // Avisa cada escritório que acompanha este processo, e só eles.
+          const { rows: contas } = await query(`SELECT c.id, c.nome, c.email FROM conta_processos cp JOIN contas c ON c.id = cp.conta_id WHERE cp.processo_id = $1`, [p.id]);
+          for (const c of contas)
+            await notificar({ processo: p, movimentacao: mov, risco, pessoa: { nome: c.nome, email: '', conta_id: c.id, conta_email: c.email } });
           await query(`UPDATE movimentacoes SET notificado = 1 WHERE id = $1`, [ins.id]);
         } catch (e) { console.error('  [DATAJUD-NUMERO] aviso falhou:', e.message); }
       }

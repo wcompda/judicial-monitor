@@ -9,6 +9,11 @@ const RISK_COLORS = {
   azul:     { bg: '#2563eb', emoji: '🔵', label: 'INFORMATIVO' }
 };
 
+// Pessoa de conta de cliente (não é a conta 1, do dono da plataforma)?
+function outraConta(pessoa) {
+  return !!(pessoa && pessoa.conta_id && parseInt(pessoa.conta_id) !== 1);
+}
+
 function createTransporter() {
   return nodemailer.createTransport({
     service: 'gmail',
@@ -50,7 +55,8 @@ async function sendEmail({ processo, movimentacao, risco, pessoa }) {
   const cor = RISK_COLORS[risco] || RISK_COLORS.azul;
   const nomePessoa = (pessoa && pessoa.nome) ? pessoa.nome : (process.env.USER_NAME || 'WENRRY JOSE RODRIGUES');
   const emailPessoa = (pessoa && pessoa.email) ? pessoa.email : '';
-  const emailAdmin = process.env.EMAIL_TO || '';
+  // A cópia vai para o email da conta (escritório) da pessoa. O EMAIL_TO do dono só vale para a conta 1.
+  const emailAdmin = (pessoa && pessoa.conta_email) || (outraConta(pessoa) ? '' : (process.env.EMAIL_TO || ''));
 
   const destinatarios = [];
   if (emailPessoa && emailPessoa !== emailAdmin) destinatarios.push(emailPessoa);
@@ -70,6 +76,7 @@ async function sendEmail({ processo, movimentacao, risco, pessoa }) {
 }
 
 async function sendWhatsApp({ processo, movimentacao, risco, pessoa }) {
+  if (outraConta(pessoa)) return; // o número configurado é o do dono da plataforma
   const ZAPI_INSTANCE    = process.env.ZAPI_INSTANCE || '';
   const ZAPI_TOKEN       = process.env.ZAPI_TOKEN || '';
   const ZAPI_CLIENT_TOKEN = process.env.ZAPI_CLIENT_TOKEN || ZAPI_TOKEN;
@@ -112,6 +119,7 @@ async function sendWhatsApp({ processo, movimentacao, risco, pessoa }) {
 }
 
 async function sendSMS({ processo, movimentacao, risco, pessoa }) {
+  if (outraConta(pessoa)) return; // o número configurado é o do dono da plataforma
   if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) {
     console.log('[SMS] Credenciais Twilio nao configuradas');
     return;
@@ -135,11 +143,11 @@ async function sendSMS({ processo, movimentacao, risco, pessoa }) {
   }
 }
 
-async function dispararWebhooks(evento, payload) {
+async function dispararWebhooks(evento, payload, contaId = 1) {
   try {
     const { query } = require('../database/db');
     const axios = require('axios');
-    const { rows } = await query(`SELECT * FROM webhooks WHERE ativo=1 AND $1 = ANY(eventos)`, [evento]);
+    const { rows } = await query(`SELECT * FROM webhooks WHERE ativo=1 AND $1 = ANY(eventos) AND COALESCE(conta_id, 1) = $2`, [evento, contaId]);
     for (const wh of rows) {
       axios.post(wh.url, { evento, payload, timestamp: new Date().toISOString() },
         { timeout: 5000, headers: { 'X-WCOM-Event': evento, ...(wh.secret ? { 'X-WCOM-Secret': wh.secret } : {}) } }
@@ -156,7 +164,7 @@ async function notificar(dados) {
     sendEmail(dados),
     sendSMS(dados),
     sendWhatsApp(dados),
-    dispararWebhooks(evento, { processo: dados.processo?.numero, risco: dados.risco, tribunal: dados.processo?.tribunal }),
+    dispararWebhooks(evento, { processo: dados.processo?.numero, risco: dados.risco, tribunal: dados.processo?.tribunal }, parseInt(dados.pessoa?.conta_id) || 1),
   ]);
 }
 
