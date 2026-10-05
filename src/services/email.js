@@ -35,7 +35,7 @@ async function testarSmtp() {
 const REMETENTE_PADRAO_RESEND = 'onboarding@resend.dev';
 
 function enviarPeloResend({ para, assunto, html }, remetente) {
-  const corpo = JSON.stringify({ from: 'JudicialMonitor <' + remetente + '>', to: [para], subject: assunto, html });
+  const corpo = JSON.stringify({ from: 'Juds Brasil <' + remetente + '>', to: [para], subject: assunto, html });
   return new Promise((resolve, reject) => {
     const r = https.request({
       hostname: 'api.resend.com', path: '/emails', method: 'POST', timeout: 20000,
@@ -54,7 +54,7 @@ async function enviarEmail({ para, assunto, html }) {
   const erros = [];
   if (smtpConfigurado() && smtpFunciona !== false) {
     try {
-      await transporteSmtp().sendMail({ from: '"JudicialMonitor" <' + process.env.EMAIL_USER + '>', to: para, subject: assunto, html });
+      await transporteSmtp().sendMail({ from: '"Juds Brasil" <' + process.env.EMAIL_USER + '>', to: para, subject: assunto, html });
       return 'conta de avisos';
     } catch (e) { erros.push('conta de avisos: ' + (e.code || e.message)); }
   }

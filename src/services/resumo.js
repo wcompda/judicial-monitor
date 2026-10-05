@@ -25,7 +25,7 @@ async function montarResumo(conta, agora = new Date()) {
      WHERE m.created_at > $2 AND m.created_at > cp.created_at
      ORDER BY CASE m.risco WHEN 'vermelho' THEN 1 WHEN 'amarelo' THEN 2 WHEN 'verde' THEN 3 ELSE 4 END, m.created_at DESC`,
     [conta.id, desde]);
-  const { rows: [ult] } = await query(`SELECT valor FROM config WHERE chave = 'ultima_verificacao'`);
+  const { rows: [ult] } = await query(`SELECT valor FROM config WHERE chave IN ('ultima_leitura_diario', 'ultima_verificacao') ORDER BY (chave = 'ultima_leitura_diario') DESC LIMIT 1`);
   const hora = agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
   const dia = agora.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const conferido = ult && ult.valor && new Date(ult.valor).getTime() > 0
@@ -62,6 +62,10 @@ async function montarResumo(conta, agora = new Date()) {
 // Envia o resumo a todas as contas liberadas. Devolve um relato por conta (para log e teste).
 async function enviarResumos(agora = new Date()) {
   await query(`ALTER TABLE contas ADD COLUMN IF NOT EXISTS ultimo_resumo_em TIMESTAMPTZ`).catch(() => {});
+  // O recado promete que foi conferido: então lê o Diário AGORA, antes de escrever.
+  // Se a leitura falhar, o recado sai do mesmo jeito e mostra a hora da última leitura que deu certo.
+  try { await require('./checker').lerDiarioDeTodos(); }
+  catch (e) { console.error('[RESUMO] leitura do Diário antes do recado falhou:', e.message); }
   const { rows: contas } = await query(CONTAS_LIBERADAS);
   const relato = [];
   for (const conta of contas) {

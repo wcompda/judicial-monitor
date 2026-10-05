@@ -173,6 +173,18 @@ function verificarDJENEmFila(pessoas) {
   return vez;
 }
 
+// Guarda a hora da última leitura COMPLETA do Diário (todas as buscas responderam).
+function marcarLeituraDoDiario() {
+  return query(`INSERT INTO config (chave, valor) VALUES ('ultima_leitura_diario', $1) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor`, [new Date().toISOString()]);
+}
+
+// Lê o Diário agora para todas as pessoas de contas liberadas (usado antes do recado das 8h e das 18h).
+async function lerDiarioDeTodos() {
+  const { rows: pessoas } = await query(PESSOAS_ATIVAS);
+  if (!pessoas.length) return 0;
+  return verificarDJENEmFila(pessoas);
+}
+
 // Busca imediata para uma pessoa recém-cadastrada (não espera a próxima rodada agendada).
 async function verificarPessoaAgora(pessoa) {
   console.log(`[CHECKER] Busca imediata no Diário — ${pessoa.nome}`);
@@ -185,7 +197,7 @@ async function verificarPessoaAgora(pessoa) {
 async function verificarDJEN(pessoas) {
   await query(`ALTER TABLE pessoas ADD COLUMN IF NOT EXISTS oab TEXT`).catch(() => {});
   await query(`ALTER TABLE pessoas ADD COLUMN IF NOT EXISTS uf_oab TEXT`).catch(() => {});
-  let vistos = 0, novasTotal = 0;
+  let vistos = 0, novasTotal = 0, falhas = 0;
 
   // Diagnóstico (só leitura): mesmo processo cadastrado duas vezes com formatos de número diferentes.
   try {
@@ -206,7 +218,7 @@ async function verificarDJEN(pessoas) {
     for (const b of buscas) {
       let itens = [];
       try { itens = await buscarComunicacoes(b.filtro); }
-      catch (e) { console.error(`  [DJEN] erro na busca de ${pessoa.nome}:`, e.message); continue; }
+      catch (e) { falhas++; console.error(`  [DJEN] erro na busca de ${pessoa.nome}:`, e.message); continue; }
       console.log(`  [DJEN] ${pessoa.nome}: ${itens.length} publicação(ões)`);
 
       for (const item of itens) {
@@ -264,6 +276,7 @@ async function verificarDJEN(pessoas) {
     }
   }
   console.log(`  [DJEN] ${novasTotal} publicação(ões) nova(s) gravada(s)`);
+  if (!falhas) await marcarLeituraDoDiario();
   return vistos;
 }
 
@@ -315,4 +328,4 @@ if (require.main === module) {
   verificarProcessos().catch(console.error);
 }
 
-module.exports = { verificarProcessos, verificarPessoaAgora };
+module.exports = { verificarProcessos, verificarPessoaAgora, lerDiarioDeTodos };
