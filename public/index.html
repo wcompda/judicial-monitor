@@ -32,6 +32,15 @@
     </noscript>
     <!-- The root element for your Expo app. -->
     <div id="root"></div>
+    <!-- Atalho para a tela de OAB (página à parte; aparece só para quem está logado). -->
+    <a id="atalho-oab" href="/oab.html" hidden style="position:fixed;right:12px;top:6px;z-index:9999;background:#fff;color:#1e40af;border:1px solid #1e40af;border-radius:999px;padding:8px 14px;font:600 13px -apple-system,'Segoe UI',Roboto,Arial,sans-serif;text-decoration:none;box-shadow:0 2px 6px rgba(15,23,42,.25)">⚖️ OAB</a>
+    <script>
+      (function () {
+        var a = document.getElementById('atalho-oab');
+        function ver() { try { a.hidden = !localStorage.getItem('jm_token') || location.pathname === '/login'; } catch (e) {} }
+        ver(); setInterval(ver, 1500);
+      })();
+    </script>
   <script src="/_expo/static/js/web/entry-7ee733bf9241ef23ec9aaebc1f15dc05.js" defer></script>
 </body>
 </html>

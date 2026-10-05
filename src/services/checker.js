@@ -17,7 +17,7 @@ async function verificarProcessos() {
   let totalProcessos = 0;
 
   // ── Motor DJEN: intimações e publicações por nome da parte ou OAB ───────
-  try { totalProcessos += await verificarDJEN(pessoas); }
+  try { totalProcessos += await verificarDJENEmFila(pessoas); }
   catch (e) { console.error('  [DJEN] falhou:', e.message); }
 
   for (const pessoa of pessoas) {
@@ -151,6 +151,21 @@ function ehRecente(dataTexto) {
   return !isNaN(t) && (Date.now() - t) <= DIAS_AVISO * 86400000;
 }
 
+// Uma leitura do Diário por vez: a rodada agendada e a busca disparada ao cadastrar uma pessoa
+// não podem gravar ao mesmo tempo, senão a mesma publicação entra duas vezes.
+let filaDJEN = Promise.resolve();
+function verificarDJENEmFila(pessoas) {
+  const vez = filaDJEN.then(() => verificarDJEN(pessoas));
+  filaDJEN = vez.catch(() => {});
+  return vez;
+}
+
+// Busca imediata para uma pessoa recém-cadastrada (não espera a próxima rodada agendada).
+async function verificarPessoaAgora(pessoa) {
+  console.log(`[CHECKER] Busca imediata no Diário — ${pessoa.nome}`);
+  return verificarDJENEmFila([pessoa]);
+}
+
 // Lê o Diário de Justiça Eletrônico Nacional para cada pessoa (nome) e, se houver, OAB.
 async function verificarDJEN(pessoas) {
   await query(`ALTER TABLE pessoas ADD COLUMN IF NOT EXISTS oab TEXT`).catch(() => {});
@@ -281,4 +296,4 @@ if (require.main === module) {
   verificarProcessos().catch(console.error);
 }
 
-module.exports = { verificarProcessos };
+module.exports = { verificarProcessos, verificarPessoaAgora };

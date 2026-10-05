@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OAB dos advogados · Monitor Judicial</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: #1e40af; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; padding: 24px 16px; }
+    .cartao { max-width: 720px; margin: 0 auto; background: #fff; border-radius: 16px; padding: 28px 24px; box-shadow: 0 6px 0 rgba(15, 23, 42, .25); }
+    h1 { font-size: 22px; margin: 0 0 4px; text-align: center; }
+    .sub { text-align: center; color: #64748b; font-size: 14px; margin: 0 0 20px; line-height: 1.5; }
+    .pessoa { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+    .nome { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+    .situacao { font-size: 13px; color: #64748b; margin: 2px 0 10px; }
+    .linha { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+    label { font-size: 12px; color: #475569; display: block; margin-bottom: 4px; }
+    .campo { flex: 1 1 140px; }
+    .campo.uf { flex: 0 0 96px; }
+    input, select { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #eef2ff; font-size: 15px; font-family: inherit; }
+    input:focus, select:focus, button:focus-visible, a:focus-visible { outline: 3px solid #93c5fd; outline-offset: 1px; }
+    button { padding: 11px 16px; border: 0; border-radius: 8px; background: #1e40af; color: #fff; font-weight: 700; font-size: 15px; cursor: pointer; font-family: inherit; }
+    button.leve { background: #fff; color: #1e40af; border: 1px solid #1e40af; }
+    button:disabled { opacity: .6; cursor: default; }
+    .aviso { font-size: 13px; margin-top: 8px; min-height: 18px; }
+    .aviso.ok { color: #166534; }
+    .aviso.erro { color: #b91c1c; }
+    .vazio, .carregando { text-align: center; color: #64748b; padding: 24px 0; }
+    .voltar { display: block; text-align: center; margin-top: 18px; color: #1e40af; font-weight: 600; }
+    .rodape { text-align: center; color: rgba(255, 255, 255, .7); font-size: 12px; margin-top: 18px; }
+  </style>
+</head>
+<body>
+  <main class="cartao">
+    <h1>⚖️ OAB dos advogados</h1>
+    <p class="sub">Informe a OAB de cada advogado monitorado. Ao salvar, a busca no Diário de Justiça por essa OAB começa na hora (publicações dos últimos 30 dias).</p>
+    <div id="lista" class="carregando">Carregando…</div>
+    <a class="voltar" href="/">Voltar ao Monitor Judicial</a>
+  </main>
+  <p class="rodape">JudicialMonitor • WCOMTECNOLOGIA</p>
+
+  <script>
+    const UFS = ['AC','AL','AM','AP','BA','CE','DF','ES','GO','MA','MG','MS','MT','PA','PB','PE','PI','PR','RJ','RN','RO','RR','RS','SC','SE','SP','TO'];
+    const lista = document.getElementById('lista');
+    let token = null;
+    try { token = localStorage.getItem('jm_token'); } catch (e) {}
+
+    function el(tag, attrs, filhos) {
+      const n = document.createElement(tag);
+      Object.entries(attrs || {}).forEach(([k, v]) => { if (k === 'text') n.textContent = v; else n.setAttribute(k, v); });
+      (filhos || []).forEach(f => n.appendChild(f));
+      return n;
+    }
+
+    async function api(caminho, opcoes) {
+      const r = await fetch(caminho, { ...opcoes, headers: { 'Content-Type': 'application/json', 'x-token': token || '' } });
+      if (r.status === 401) { location.href = '/login'; throw new Error('Sessão expirada'); }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.success === false) throw new Error(j.message || 'Não foi possível concluir. Tente de novo.');
+      return j;
+    }
+
+    function situacao(p) {
+      return p.oab ? `OAB cadastrada: ${p.oab}/${p.uf_oab}` : 'Sem OAB: a busca é feita só pelo nome.';
+    }
+
+    function cartaoPessoa(p) {
+      const idOab = `oab-${p.id}`, idUf = `uf-${p.id}`;
+      const oab = el('input', { id: idOab, inputmode: 'numeric', maxlength: '10', placeholder: 'Só números', value: p.oab || '' });
+      const uf = el('select', { id: idUf }, [el('option', { value: '', text: 'UF' })].concat(UFS.map(u => el('option', { value: u, text: u }))));
+      uf.value = p.uf_oab || '';
+      const salvar = el('button', { type: 'button', text: 'Salvar' });
+      const limpar = el('button', { type: 'button', class: 'leve', text: 'Tirar OAB' });
+      const sit = el('div', { class: 'situacao', text: situacao(p) });
+      const aviso = el('div', { class: 'aviso', role: 'status' });
+      limpar.hidden = !p.oab;
+
+      async function gravar(corpo, mensagem) {
+        salvar.disabled = limpar.disabled = true;
+        aviso.className = 'aviso'; aviso.textContent = 'Salvando…';
+        try {
+          const j = await api(`/api/pessoas/${p.id}`, { method: 'PATCH', body: JSON.stringify(corpo) });
+          Object.assign(p, j.data);
+          oab.value = p.oab || ''; uf.value = p.uf_oab || '';
+          sit.textContent = situacao(p);
+          limpar.hidden = !p.oab;
+          aviso.className = 'aviso ok'; aviso.textContent = mensagem;
+        } catch (e) {
+          aviso.className = 'aviso erro'; aviso.textContent = e.message;
+        } finally { salvar.disabled = limpar.disabled = false; }
+      }
+
+      salvar.addEventListener('click', () => {
+        const numero = oab.value.replace(/\D/g, '');
+        if (!numero) { aviso.className = 'aviso erro'; aviso.textContent = 'Digite o número da OAB.'; oab.focus(); return; }
+        if (!uf.value) { aviso.className = 'aviso erro'; aviso.textContent = 'Escolha a UF da OAB.'; uf.focus(); return; }
+        gravar({ oab: numero, uf_oab: uf.value }, 'OAB salva. A busca no Diário já começou; o resultado aparece no Monitor em alguns minutos.');
+      });
+      limpar.addEventListener('click', () => gravar({ oab: '', uf_oab: '' }, 'OAB retirada. A busca volta a ser só pelo nome.'));
+
+      return el('section', { class: 'pessoa' }, [
+        el('div', { class: 'nome', text: p.nome }), sit,
+        el('div', { class: 'linha' }, [
+          el('div', { class: 'campo' }, [el('label', { for: idOab, text: 'Número da OAB' }), oab]),
+          el('div', { class: 'campo uf' }, [el('label', { for: idUf, text: 'UF' }), uf]),
+          salvar, limpar,
+        ]),
+        aviso,
+      ]);
+    }
+
+    async function carregar() {
+      if (!token) { location.href = '/login'; return; }
+      try {
+        const j = await api('/api/pessoas');
+        const pessoas = j.data || [];
+        lista.className = '';
+        lista.replaceChildren(...(pessoas.length
+          ? pessoas.map(cartaoPessoa)
+          : [el('div', { class: 'vazio', text: 'Nenhuma pessoa cadastrada ainda. Cadastre a pessoa no Monitor Judicial e volte aqui para informar a OAB.' })]));
+      } catch (e) {
+        lista.className = 'vazio';
+        lista.textContent = e.message;
+      }
+    }
+    carregar();
+  </script>
+</body>
+</html>

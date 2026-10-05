@@ -4,7 +4,7 @@ const cors = require('cors');
 const cron = require('node-cron');
 const crypto = require('crypto');
 const { query, initSchema } = require('./database/db');
-const { verificarProcessos } = require('./services/checker');
+const { verificarProcessos, verificarPessoaAgora } = require('./services/checker');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -19,6 +19,32 @@ app.use(express.static(require('path').join(__dirname, '../public')));
 
 function gerarToken() {
   return crypto.randomBytes(32).toString('hex');
+}
+
+// Senha guardada como scrypt$<sal>$<hash>. Senha antiga (texto puro) ainda entra e é convertida no primeiro acesso.
+function protegerSenha(senha) {
+  const sal = crypto.randomBytes(16);
+  return `scrypt$${sal.toString('hex')}$${crypto.scryptSync(String(senha), sal, 64).toString('hex')}`;
+}
+
+function iguais(a, b) {
+  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function conferirSenha(senha, guardada) {
+  const g = String(guardada || '');
+  if (!g.startsWith('scrypt$')) return { ok: iguais(senha, g), antiga: true };
+  const [, salHex, hashHex] = g.split('$');
+  const hash = crypto.scryptSync(String(senha), Buffer.from(salHex, 'hex'), 64).toString('hex');
+  return { ok: iguais(hash, hashHex), antiga: false };
+}
+
+function senhaTemporaria() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#!';
+  let s = '';
+  for (let i = 0; i < 10; i++) s += chars[crypto.randomInt(chars.length)];
+  return s;
 }
 
 async function autenticar(req, res, next) {
@@ -48,7 +74,7 @@ app.post('/api/login', async (req, res) => {
 
     // Compatibilidade retroativa: se só enviou senha (sem usuario), tenta admin
     if (!usuario) {
-      if (senha !== APP_PASSWORD)
+      if (!iguais(senha || '', APP_PASSWORD))
         return res.status(401).json({ success: false, message: 'Senha incorreta' });
       const token = gerarToken();
       const { rows: admins } = await query(`SELECT id FROM usuarios WHERE role = 'admin' LIMIT 1`);
@@ -60,10 +86,12 @@ app.post('/api/login', async (req, res) => {
     const { rows } = await query(
       `SELECT * FROM usuarios WHERE usuario = $1 AND ativo = 1`, [usuario.toLowerCase().trim()]
     );
-    if (!rows.length || rows[0].senha !== senha)
+    const conf = rows.length ? conferirSenha(senha || '', rows[0].senha) : { ok: false };
+    if (!conf.ok)
       return res.status(401).json({ success: false, message: 'Usuário ou senha incorretos' });
 
     const u = rows[0];
+    if (conf.antiga) await query(`UPDATE usuarios SET senha = $1 WHERE id = $2`, [protegerSenha(senha), u.id]);
     const token = gerarToken();
     await query(`INSERT INTO sessoes (token, usuario_id, expires_at) VALUES ($1, $2, NOW() + INTERVAL '30 days')`, [token, u.id]);
     res.json({ success: true, token, role: u.role, nome: u.nome });
@@ -91,7 +119,7 @@ app.post('/api/usuarios', autenticar, async (req, res) => {
     if (!nome || !usuario || !senha) return res.status(400).json({ success: false, message: 'Nome, usuário e senha são obrigatórios' });
     const { rows } = await query(
       `INSERT INTO usuarios (nome, usuario, senha, email, role, pessoas_ids) VALUES ($1, $2, $3, $4, 'viewer', $5) RETURNING id, nome, usuario, email, role, pessoas_ids`,
-      [nome, usuario.toLowerCase().trim(), senha, email || null, JSON.stringify(pessoas_ids || [])]
+      [nome, usuario.toLowerCase().trim(), protegerSenha(senha), email || null, JSON.stringify(pessoas_ids || [])]
     );
     res.json({ success: true, data: rows[0] });
   } catch (e) {
@@ -104,7 +132,7 @@ app.patch('/api/usuarios/:id', autenticar, async (req, res) => {
   try {
     const { senha, pessoas_ids, ativo } = req.body;
     if (senha !== undefined) {
-      await query(`UPDATE usuarios SET senha = $1 WHERE id = $2`, [senha, req.params.id]);
+      await query(`UPDATE usuarios SET senha = $1 WHERE id = $2`, [protegerSenha(senha), req.params.id]);
     }
     if (pessoas_ids !== undefined) {
       await query(`UPDATE usuarios SET pessoas_ids = $1 WHERE id = $2`, [JSON.stringify(pessoas_ids), req.params.id]);
@@ -170,7 +198,7 @@ app.post('/api/completar-cadastro', async (req, res) => {
     const t = rows[0];
     await query(
       `INSERT INTO usuarios (nome, usuario, senha, email, cpf, funcao, role, pessoas_ids) VALUES ($1, $2, $3, $4, $5, $6, 'viewer', '[]')`,
-      [t.nome, usuario.toLowerCase().trim(), senha, t.email, cpf || null, funcao || null]
+      [t.nome, usuario.toLowerCase().trim(), protegerSenha(senha), t.email, cpf || null, funcao || null]
     );
     await query(`UPDATE cadastro_tokens SET usado = 1 WHERE token = $1`, [token]);
     res.json({ success: true, message: 'Cadastro realizado! Aguarde o administrador liberar seu acesso.' });
@@ -180,17 +208,21 @@ app.post('/api/completar-cadastro', async (req, res) => {
   }
 });
 
+// Um pedido de senha por usuário a cada 10 minutos (evita trocar a senha de alguém em sequência).
+const pedidosDeSenha = new Map();
+
 app.post('/api/recuperar-senha', async (req, res) => {
   try {
     const { usuario } = req.body;
     if (!usuario) return res.status(400).json({ success: false, message: 'Informe o usuário' });
+    const chave = String(usuario).toLowerCase().trim();
+    if (Date.now() - (pedidosDeSenha.get(chave) || 0) < 10 * 60 * 1000)
+      return res.status(429).json({ success: false, message: 'Pedido já feito há pouco. Confira seu email ou tente de novo em 10 minutos.' });
+    pedidosDeSenha.set(chave, Date.now());
     const { rows } = await query(`SELECT id, nome, usuario, email FROM usuarios WHERE usuario = $1 AND ativo = 1`, [usuario.toLowerCase().trim()]);
     if (rows.length === 0) return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
     const u = rows[0];
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#!';
-    let novaSenha = '';
-    for (let i = 0; i < 8; i++) novaSenha += chars[Math.floor(Math.random() * chars.length)];
-    await query(`UPDATE usuarios SET senha = $1 WHERE id = $2`, [novaSenha, u.id]);
+    const novaSenha = senhaTemporaria();
     const destinatario = u.email || process.env.EMAIL_TO || '';
     if (!destinatario) return res.status(500).json({ success: false, message: 'Nenhum email configurado para este usuário' });
     const resendKey = process.env.RESEND_API_KEY;
@@ -204,10 +236,13 @@ app.post('/api/recuperar-senha', async (req, res) => {
       });
       req.on('error', reject); req.write(body); req.end();
     });
+    // Só troca a senha depois que o email saiu; se o envio falhar, a senha antiga continua valendo.
+    await query(`UPDATE usuarios SET senha = $1 WHERE id = $2`, [protegerSenha(novaSenha), u.id]);
+    await query(`DELETE FROM sessoes WHERE usuario_id = $1`, [u.id]);
     res.json({ success: true, message: 'Senha temporária enviada para seu email!' });
   } catch (e) {
     console.error('[RECUPERAR-SENHA]', e.message);
-    res.status(500).json({ success: false, message: 'Erro: ' + e.message });
+    res.status(500).json({ success: false, message: 'Não foi possível enviar o email. Sua senha atual continua valendo; fale com o administrador.' });
   }
 });
 
@@ -229,15 +264,34 @@ app.get('/api/pessoas', autenticar, async (req, res) => {
 
 app.post('/api/pessoas', autenticar, async (req, res) => {
   try {
-    const { nome, cpf, email } = req.body;
+    const { nome, cpf, email, oab, uf_oab } = req.body;
     if (!nome || !cpf) return res.status(400).json({ success: false, message: 'Nome e CPF obrigatórios' });
     const cpfLimpo = cpf.replace(/\D/g, '');
+    const oabLimpa = String(oab || '').replace(/\D/g, '') || null;
     const { rows } = await query(
-      `INSERT INTO pessoas (nome, cpf, email) VALUES ($1, $2, $3) RETURNING *`,
-      [nome.toUpperCase(), cpfLimpo, email || '']
+      `INSERT INTO pessoas (nome, cpf, email, oab, uf_oab) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [nome.toUpperCase(), cpfLimpo, email || '', oabLimpa, oabLimpa ? String(uf_oab || '').toUpperCase().slice(0, 2) || null : null]
     );
     res.json({ success: true, data: rows[0] });
+    // O Diário só aceita nome ou OAB (não aceita CPF); a busca roda em segundo plano, sem esperar a rodada agendada.
+    verificarPessoaAgora(rows[0]).catch(e => console.error('[PESSOAS] busca imediata falhou:', e.message));
   } catch (e) { res.status(400).json({ success: false, message: 'CPF já cadastrado' }); }
+});
+
+// OAB da pessoa (advogado): grava e já dispara a busca no Diário por OAB.
+app.patch('/api/pessoas/:id', autenticar, async (req, res) => {
+  try {
+    const oab = String(req.body.oab || '').replace(/\D/g, '') || null;
+    const uf = String(req.body.uf_oab || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2);
+    if (oab && uf.length !== 2) return res.status(400).json({ success: false, message: 'Informe a UF da OAB (2 letras)' });
+    const { rows } = await query(
+      `UPDATE pessoas SET oab = $1, uf_oab = $2 WHERE id = $3 AND ativo = 1 RETURNING *`,
+      [oab, oab ? uf : null, req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Pessoa não encontrada' });
+    res.json({ success: true, data: rows[0] });
+    if (oab) verificarPessoaAgora(rows[0]).catch(e => console.error('[PESSOAS] busca por OAB falhou:', e.message));
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
 app.delete('/api/pessoas/:id', autenticar, async (req, res) => {

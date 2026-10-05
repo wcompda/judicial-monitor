@@ -83,6 +83,8 @@ async function initSchema() {
   await query(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS email TEXT`).catch(() => {});
   await query(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS cpf TEXT`).catch(() => {});
   await query(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS funcao TEXT`).catch(() => {});
+  await query(`ALTER TABLE pessoas ADD COLUMN IF NOT EXISTS oab TEXT`).catch(() => {});
+  await query(`ALTER TABLE pessoas ADD COLUMN IF NOT EXISTS uf_oab TEXT`).catch(() => {});
   await query(`CREATE TABLE IF NOT EXISTS cadastro_tokens (
     token TEXT PRIMARY KEY,
     nome TEXT NOT NULL,
@@ -346,14 +348,15 @@ async function initSchema() {
   }
   console.log('[DB] Dicionário jurídico seedado.');
 
-  // Criar ou sincronizar usuário admin
+  // Criar o usuário admin se não existir. A senha de quem já existe não é mais sobrescrita a cada
+  // início (isso desfazia o "esqueci a senha" do admin); a senha antiga é convertida no primeiro acesso.
   const adminUser = process.env.ADMIN_USER || 'wenrry';
   const adminPass = process.env.APP_PASSWORD || 'judicial2024';
   const adminEmail = process.env.EMAIL_TO || '';
   await query(
     `INSERT INTO usuarios (nome, usuario, senha, email, role, pessoas_ids)
      VALUES ($1, $2, $3, $4, 'admin', '[]')
-     ON CONFLICT (usuario) DO UPDATE SET senha = EXCLUDED.senha, email = COALESCE(EXCLUDED.email, usuarios.email)`,
+     ON CONFLICT (usuario) DO UPDATE SET email = COALESCE(EXCLUDED.email, usuarios.email)`,
     [process.env.USER_NAME || 'WENRRY JOSE RODRIGUES', adminUser, adminPass, adminEmail || null]
   );
   console.log(`[DB] Admin sincronizado: ${adminUser}`);
