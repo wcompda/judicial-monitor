@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Juds Brasil · seus processos no Telegram, de graça</title>
+  <meta name="description" content="O Juds Brasil lê o Diário de Justiça Nacional e te avisa no Telegram e por e-mail, às 8h e às 18h. 30 dias grátis, sem cartão." />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #1e40af; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; line-height: 1.5; }
+    .faixa { max-width: 720px; margin: 0 auto; padding: 28px 16px 40px; }
+    .topo { color: #fff; text-align: center; padding: 8px 0 22px; }
+    .topo .marca { font-weight: 800; letter-spacing: .04em; opacity: .9; }
+    h1 { font-size: clamp(30px, 7vw, 46px); line-height: 1.1; margin: 14px 0 12px; text-wrap: balance; }
+    .topo p { font-size: 18px; margin: 0 auto; max-width: 34ch; opacity: .95; }
+    .cartao { background: #fff; border-radius: 16px; padding: 22px; box-shadow: 0 6px 0 rgba(15, 23, 42, .25); margin-bottom: 16px; }
+    h2 { font-size: 20px; margin: 0 0 12px; }
+    ul.pontos { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+    ul.pontos li { display: grid; grid-template-columns: 34px 1fr; gap: 10px; align-items: start; }
+    ul.pontos span { font-size: 24px; line-height: 1.2; }
+    ul.pontos b { display: block; }
+    .preco { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+    .preco strong { font-size: 34px; }
+    .selo { background: #dcfce7; color: #166534; border-radius: 999px; padding: 4px 12px; font-weight: 700; font-size: 14px; }
+    label { display: block; font-size: 13px; color: #475569; margin: 10px 0 4px; }
+    input { width: 100%; padding: 13px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #eef2ff; font-size: 16px; font-family: inherit; }
+    input:focus, button:focus-visible, a:focus-visible { outline: 3px solid #93c5fd; outline-offset: 1px; }
+    button { width: 100%; margin-top: 14px; padding: 15px; border: 0; border-radius: 8px; background: #16a34a; color: #fff; font-weight: 800; font-size: 17px; cursor: pointer; font-family: inherit; }
+    button:disabled { opacity: .6; cursor: default; }
+    .aviso { min-height: 22px; margin-top: 10px; font-size: 15px; }
+    .aviso.erro { color: #b91c1c; } .aviso.bom { color: #166534; }
+    .miudo { font-size: 13px; color: #64748b; margin: 10px 0 0; }
+    .entrar { display: block; text-align: center; color: #fff; font-weight: 600; margin-top: 6px; }
+    .rodape { text-align: center; color: rgba(255, 255, 255, .75); font-size: 12px; margin-top: 18px; }
+  </style>
+</head>
+<body>
+  <div class="faixa">
+    <header class="topo">
+      <div class="marca">🏛️ JUDS BRASIL</div>
+      <h1>Seus processos no Telegram, de graça</h1>
+      <p>A gente lê o Diário de Justiça Nacional e te escreve todo dia, às 8h e às 18h, com novidade ou sem.</p>
+    </header>
+
+    <main>
+      <section class="cartao">
+        <h2>🚀 Comece agora, 30 dias grátis</h2>
+        <form id="form" novalidate>
+          <label for="nome">Seu nome</label>
+          <input id="nome" autocomplete="name" maxlength="80" required />
+          <label for="email">Seu e-mail</label>
+          <input id="email" type="email" autocomplete="email" inputmode="email" maxlength="120" required />
+          <button type="submit" id="botao">Criar meu acesso grátis</button>
+          <div class="aviso" id="aviso" role="status"></div>
+          <p class="miudo">Sem cartão. Você cria o usuário e a senha na próxima tela.</p>
+        </form>
+      </section>
+
+      <section class="cartao">
+        <h2>✅ Por que escolher o Juds Brasil</h2>
+        <ul class="pontos">
+          <li><span>✈️</span><div><b>Avisos no Telegram, sem pagar nada a mais</b>Saiu publicação no seu processo, chega no seu celular.</div></li>
+          <li><span>📬</span><div><b>Recado às 8h e às 18h, todo dia</b>Se não saiu nada, a gente avisa também: "conferido, nada novo". Silêncio nunca mais é dúvida.</div></li>
+          <li><span>📰</span><div><b>Lemos o Diário de Justiça Eletrônico Nacional</b>É de lá que o seu prazo conta. A busca é pelo nome da parte e pela sua OAB.</div></li>
+          <li><span>🔒</span><div><b>Seu escritório, seus dados</b>Cada conta é separada. Ninguém vê os seus clientes nem os seus processos.</div></li>
+        </ul>
+      </section>
+
+      <section class="cartao">
+        <h2>💳 Quanto custa depois do teste</h2>
+        <p class="preco"><strong>R$ 28,90</strong><span>por mês, até 10 clientes acompanhados</span></p>
+        <p class="preco"><strong>R$ 58,90</strong><span>por mês, para o escritório com mais de 10 clientes</span></p>
+        <p><span class="selo">30 dias grátis para testar</span></p>
+        <p class="miudo">Pagamento por Pix, mês a mês. Sem fidelidade: parou de pagar, a conta só fica em pausa, com os dados guardados.</p>
+      </section>
+    </main>
+
+    <a class="entrar" href="/login">Já tenho conta: entrar</a>
+    <p class="rodape">Juds Brasil • WCOMTECNOLOGIA</p>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    // Contagem anônima do caminho (visita, clique, pedido): não guarda nome, e-mail nem endereço de ninguém.
+    function contar(evento) {
+      try { fetch('/api/funil', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ evento }), keepalive: true }).catch(() => {}); } catch (e) {}
+    }
+    contar('visita');
+
+    $('form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const nome = $('nome').value.trim(), email = $('email').value.trim();
+      const aviso = $('aviso');
+      if (!nome) { aviso.className = 'aviso erro'; aviso.textContent = 'Digite o seu nome.'; $('nome').focus(); return; }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { aviso.className = 'aviso erro'; aviso.textContent = 'Digite um e-mail válido.'; $('email').focus(); return; }
+      contar('clique_cadastro');
+      $('botao').disabled = true; aviso.className = 'aviso'; aviso.textContent = 'Criando o seu acesso…';
+      try {
+        const r = await fetch('/api/solicitar-cadastro', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nome, email }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.success) throw new Error(j.message || 'Não foi possível criar o acesso agora. Tente de novo.');
+        contar('pedido_ok');
+        aviso.className = 'aviso bom';
+        aviso.textContent = 'Pronto! Abrindo a tela para você criar a senha…';
+        if (j.link) setTimeout(() => { location.href = j.link; }, 900);
+        else aviso.textContent = 'Pronto! Enviamos o link para o seu e-mail.';
+      } catch (e) {
+        aviso.className = 'aviso erro'; aviso.textContent = e.message; $('botao').disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

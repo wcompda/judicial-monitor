@@ -176,31 +176,31 @@ app.delete('/api/usuarios/:id', autenticar, async (req, res) => {
 
 // ── Auto-cadastro ────────────────────────────────────────────────────────────
 
+const pedidosDeCadastro = new Map(); // um pedido por email a cada 2 minutos
+
 app.post('/api/solicitar-cadastro', async (req, res) => {
   try {
     const { nome, email } = req.body;
     if (!nome || !email) return res.status(400).json({ success: false, message: 'Nome e email são obrigatórios' });
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(email).trim())) return res.status(400).json({ success: false, message: 'Informe um email válido.' });
+    const chavePedido = String(email).toLowerCase().trim();
+    if (Date.now() - (pedidosDeCadastro.get(chavePedido) || 0) < 2 * 60 * 1000) return res.status(429).json({ success: false, message: 'Pedido já feito há pouco. Confira seu email.' });
+    pedidosDeCadastro.set(chavePedido, Date.now());
     const { rows: existe } = await query(`SELECT id FROM usuarios WHERE email = $1 AND ativo = 1`, [email.toLowerCase().trim()]);
     if (existe.length > 0) return res.status(400).json({ success: false, message: 'Este email já possui cadastro.' });
     const token = require('crypto').randomBytes(32).toString('hex');
     const expires = new Date(Date.now() + 24 * 60 * 60 * 1000);
     await query(`INSERT INTO cadastro_tokens (token, nome, email, expires_at) VALUES ($1, $2, $3, $4)`, [token, nome.trim(), email.toLowerCase().trim(), expires]);
-    const resendKey = process.env.RESEND_API_KEY;
-    if (!resendKey) return res.status(500).json({ success: false, message: 'Serviço de email não configurado.' });
     const link = `https://juds.wcom.udi.br/cadastro?token=${token}`;
-    // Envia para o admin (único email verificado no Resend free tier)
-    // O admin recebe a notificação e encaminha o link para o usuário
-    const adminEmail = process.env.EMAIL_TO || 'wcompda@gmail.com';
-    const html = `<div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto"><div style="background:#1e40af;padding:20px;border-radius:12px 12px 0 0;text-align:center"><h2 style="color:white;margin:0">🏛️ JudicialMonitor</h2><p style="color:rgba(255,255,255,.85);margin:6px 0 0">Nova Solicitação de Acesso</p></div><div style="background:white;padding:24px;border-radius:0 0 12px 12px"><p>⚠️ <strong>Ação necessária:</strong> Um novo usuário solicitou acesso ao sistema.</p><table style="width:100%;border-collapse:collapse;margin:16px 0"><tr><td style="padding:8px;background:#f8fafc;border:1px solid #e2e8f0"><strong>Nome:</strong></td><td style="padding:8px;border:1px solid #e2e8f0">${nome}</td></tr><tr><td style="padding:8px;background:#f8fafc;border:1px solid #e2e8f0"><strong>Email:</strong></td><td style="padding:8px;border:1px solid #e2e8f0">${email}</td></tr></table><p>Encaminhe o link abaixo para <strong>${nome}</strong> completar o cadastro:</p><a href="${link}" style="display:block;background:#1e40af;color:white;text-align:center;padding:14px;border-radius:8px;text-decoration:none;font-weight:bold;font-size:16px;margin:20px 0">Link de Cadastro para ${nome}</a><p style="background:#fef3c7;padding:12px;border-radius:6px;font-size:13px;color:#92400e">📋 Ou copie e envie o link: <br><code style="word-break:break-all">${link}</code></p><p style="color:#64748b;font-size:12px">Este link expira em 24 horas.</p></div></div>`;
-    const https = require('https');
-    const body = JSON.stringify({ from: 'JudicialMonitor <onboarding@resend.dev>', to: [adminEmail], subject: `🏛️ Nova solicitação de acesso: ${nome}`, html });
-    await new Promise((resolve, reject) => {
-      const r = https.request({ hostname: 'api.resend.com', path: '/emails', method: 'POST', headers: { 'Authorization': `Bearer ${resendKey}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => {
-        let d = ''; res.on('data', c => d += c); res.on('end', () => res.statusCode < 300 ? resolve(d) : reject(new Error('Resend ' + res.statusCode + ': ' + d)));
-      });
-      r.on('error', reject); r.write(body); r.end();
-    });
-    res.json({ success: true, message: 'Solicitação enviada!', link });
+    const limpo = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    // O link aparece na tela na hora e também vai para o email de quem pediu, para ele não perder.
+    const html = `<div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;color:#0f172a"><div style="background:#1e40af;padding:20px;border-radius:12px 12px 0 0;text-align:center"><h2 style="color:white;margin:0">🏛️ Juds Brasil</h2><p style="color:rgba(255,255,255,.85);margin:6px 0 0">Seu acesso está quase pronto</p></div><div style="border:1px solid #e2e8f0;border-top:0;padding:24px;border-radius:0 0 12px 12px"><p>Olá, <strong>${limpo(nome.trim())}</strong>!</p><p>Toque no botão para criar seu usuário e sua senha. São ${DIAS_DE_TESTE} dias de teste grátis.</p><a href="${link}" style="display:block;background:#1e40af;color:white;text-align:center;padding:14px;border-radius:8px;text-decoration:none;font-weight:bold;font-size:16px;margin:20px 0">Criar meu acesso</a><p style="background:#f1f5f9;padding:12px;border-radius:6px;font-size:13px">Ou copie o endereço:<br><code style="word-break:break-all">${link}</code></p><p style="color:#64748b;font-size:12px">O link vale por 24 horas e só pode ser usado uma vez. Se você não pediu este acesso, ignore este email.</p></div></div>`;
+    enviarEmail({ para: email.toLowerCase().trim(), assunto: '🏛️ Juds Brasil — crie seu acesso (30 dias grátis)', html })
+      .catch(e => console.error('[SOLICITAR-CADASTRO] email ao interessado falhou:', e.message));
+    require('./services/assinaturas').avisarDono('📝 Pedido de acesso no Juds Brasil', [
+      `Nome: ${nome.trim()}`, `Email: ${email.toLowerCase().trim()}`, 'Ele recebeu o link de cadastro na tela e por email. Ainda não criou a conta.',
+    ]).catch(() => {});
+    res.json({ success: true, message: 'Pronto! O link também foi para o seu email.', link });
   } catch (e) {
     console.error('[SOLICITAR-CADASTRO]', e.message);
     res.status(500).json({ success: false, message: 'Erro: ' + e.message });

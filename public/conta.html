@@ -212,12 +212,14 @@
     async function carregarContador() {
       try {
         const n = await api('/api/plataforma/numeros');
+        const fu = n.funil_7_dias || {}; n.f_visitas = fu.visitas || 0; n.f_cliques = fu.cliques || 0; n.f_pedidos = fu.pedidos || 0;
         $('cartaoContador').hidden = false;
         animar('usuarios', n.usuarios, pintarRelogio);
         const itens = [
           ['escritorios', 'Escritórios cadastrados'], ['pagantes', 'Pagando'], ['em_teste', 'Em teste grátis'], ['vencidos', 'Vencidos'],
           ['cortesias', 'Cortesia'], ['com_telegram', 'Com Telegram ligado'], ['pessoas', 'Clientes acompanhados'], ['processos', 'Processos acompanhados'],
           ['andamentos', 'Andamentos guardados'], ['receita_mensal', 'Receita mensal dos pagantes'],
+          ['f_visitas', 'Visitas na página de entrada (7 dias)'], ['f_cliques', 'Cliques em criar acesso (7 dias)'], ['f_pedidos', 'Pedidos de acesso (7 dias)'],
         ];
         if (!$('quadros').children.length)
           $('quadros').replaceChildren(...itens.map(([chave, rotulo]) => el('div', { class: 'quadro' }, [el('b', { id: 'q_' + chave, text: '0' }), el('span', { text: rotulo })])));

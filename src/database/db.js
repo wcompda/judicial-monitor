@@ -386,6 +386,7 @@ async function initSchema() {
   await query(`ALTER TABLE contas ADD COLUMN IF NOT EXISTS ultimo_resumo_em TIMESTAMPTZ`);
   await query(`ALTER TABLE contas ADD COLUMN IF NOT EXISTS asaas_customer_id TEXT`);
   await query(`ALTER TABLE contas ADD COLUMN IF NOT EXISTS pagamentos_avisados INTEGER DEFAULT 0`);
+  await query(`CREATE TABLE IF NOT EXISTS funil_eventos (dia DATE NOT NULL, evento TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (dia, evento))`);
   await query(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telegram_chat_id TEXT`);
   await query(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telegram_codigo TEXT`);
   // Primeira vez: tudo o que já existia passa a ser da conta 1 (a do dono da plataforma).

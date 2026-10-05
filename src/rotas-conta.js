@@ -143,14 +143,38 @@ function registrarRotasDaConta(app, { query, autenticar }) {
                (SELECT COUNT(*) FROM pessoas WHERE ativo = 1) AS pessoas,
                (SELECT COUNT(*) FROM processos) AS processos,
                (SELECT COUNT(*) FROM movimentacoes) AS andamentos`);
+      const { rows: funil } = await query(`SELECT evento, COALESCE(SUM(n), 0) AS n FROM funil_eventos WHERE dia > (NOW() AT TIME ZONE 'America/Sao_Paulo')::date - 7 GROUP BY evento`);
+      const doFunil = (e) => parseInt((funil.find(f => f.evento === e) || {}).n) || 0;
       const num = (v) => parseInt(v) || 0;
       res.json({ success: true, data: {
         usuarios: num(n.usuarios), escritorios: num(c.escritorios), pagantes: num(c.pagantes), em_teste: num(c.em_teste),
         cortesias: num(c.cortesias), vencidos: num(c.vencidos), receita_mensal: Number(c.receita_mensal) || 0,
         com_telegram: num(n.com_telegram), pessoas: num(n.pessoas), processos: num(n.processos), andamentos: num(n.andamentos),
+        funil_7_dias: { visitas: doFunil('visita'), cliques: doFunil('clique_cadastro'), pedidos: doFunil('pedido_ok') },
         conferido_em: new Date().toISOString(),
       } });
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+  });
+
+  // ── Funil anônimo da página de entrada (/comecar.html): só conta eventos por dia ──
+  // Não guarda nome, e-mail nem endereço de ninguém. Serve para saber se o anúncio vira cadastro.
+  const EVENTOS_DO_FUNIL = ['visita', 'clique_cadastro', 'pedido_ok'];
+  const batidasDoFunil = new Map(); // freio simples por endereço: 30 eventos por minuto
+  app.post('/api/funil', async (req, res) => {
+    res.json({ ok: true });
+    try {
+      const evento = String((req.body && req.body.evento) || '');
+      if (!EVENTOS_DO_FUNIL.includes(evento)) return;
+      const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
+      const agora = Date.now(), b = batidasDoFunil.get(ip) || { n: 0, desde: agora };
+      if (agora - b.desde > 60000) { b.n = 0; b.desde = agora; }
+      b.n++; batidasDoFunil.set(ip, b);
+      if (b.n > 30) return;
+      if (batidasDoFunil.size > 5000) batidasDoFunil.clear();
+      await query(
+        `INSERT INTO funil_eventos (dia, evento, n) VALUES ((NOW() AT TIME ZONE 'America/Sao_Paulo')::date, $1, 1)
+         ON CONFLICT (dia, evento) DO UPDATE SET n = funil_eventos.n + 1`, [evento]);
+    } catch (e) { console.error('[FUNIL]', e.message); }
   });
 }
 
