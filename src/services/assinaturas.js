@@ -16,7 +16,7 @@ const esc = (s) => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<':
 // Assunto do email ao dono: sem emoji de dinheiro e sem "+1 ... pagou". Em 05/10/2026 o Gmail não entregou
 // "💰 +1 cliente pagou no Juds Brasil" (o Resend aceitou e a mensagem sumiu), e entregou na hora o assunto simples.
 function assuntoDoEmail(titulo) {
-  const limpo = String(titulo).replace(/^[^\p{L}\p{N}+]+/u, '').replace(/ no Juds Brasil$/, '')
+  const limpo = String(titulo).replace(/^[^A-Za-zÀ-ÿ0-9+]+/, '').replace(/ no Juds Brasil$/, '')
     .replace(/^\+1 cliente pagou/, 'pagamento recebido').replace(/^\+1 escritório novo/, 'escritório novo cadastrado');
   return 'Juds Brasil: ' + limpo;
 }
