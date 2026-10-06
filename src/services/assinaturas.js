@@ -13,6 +13,14 @@ const reais = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
 const dataBr = (iso) => String(iso || '').slice(0, 10).split('-').reverse().join('/');
 const esc = (s) => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+// Assunto do email ao dono: sem emoji de dinheiro e sem "+1 ... pagou". Em 05/10/2026 o Gmail não entregou
+// "💰 +1 cliente pagou no Juds Brasil" (o Resend aceitou e a mensagem sumiu), e entregou na hora o assunto simples.
+function assuntoDoEmail(titulo) {
+  const limpo = String(titulo).replace(/^[^\p{L}\p{N}+]+/u, '').replace(/ no Juds Brasil$/, '')
+    .replace(/^\+1 cliente pagou/, 'pagamento recebido').replace(/^\+1 escritório novo/, 'escritório novo cadastrado');
+  return 'Juds Brasil: ' + limpo;
+}
+
 // Recado para o dono da plataforma (conta 1). Nunca derruba quem chamou.
 async function avisarDono(titulo, linhas) {
   try {
@@ -24,7 +32,7 @@ async function avisarDono(titulo, linhas) {
         + `<div style="border:1px solid #e2e8f0;border-top:0;padding:18px 20px;border-radius:0 0 12px 12px">`
         + linhas.map(l => `<p style="margin:0 0 8px">${esc(l)}</p>`).join('')
         + `<a href="https://juds.wcom.udi.br/conta.html" style="display:block;background:#1e40af;color:#fff;text-align:center;padding:12px;border-radius:8px;text-decoration:none;font-weight:bold;margin-top:12px">Abrir o painel</a></div></div>`;
-      await enviarEmail({ para: dono.email, assunto: titulo, html }).catch(e => console.error('[ASSINATURAS] email ao dono falhou:', e.message));
+      await enviarEmail({ para: dono.email, assunto: assuntoDoEmail(titulo), html }).catch(e => console.error('[ASSINATURAS] email ao dono falhou:', e.message));
     }
     await enviarParaConta(query, 1, texto);
   } catch (e) { console.error('[ASSINATURAS] aviso ao dono falhou:', e.message); }
