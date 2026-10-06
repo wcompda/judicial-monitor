@@ -295,6 +295,34 @@ app.get('/api/me', autenticar, async (req, res) => {
 require('./rotas-dados')(app, { query, autenticar, isAdmin, verificarPessoaAgora });
 require('./rotas-conta').registrarRotasDaConta(app, { query, autenticar });
 
+// ── E-mail de rotina do servidor da WCOM (HostGator) para o DONO ───────────────────────────────
+// O Gmail não aceita o remetente da HostGator; o Juds já entrega pelo Resend com domínio verificado.
+// Esta rota NÃO é um envio livre: o destinatário é sempre o e-mail do dono (conta 1), quem chama
+// precisa do segredo que só os dois servidores têm (o mesmo da ponte do CNJ), e há limite por dia.
+const rotinaEnvios = { dia: '', n: 0 };
+app.post('/api/interno/email-ao-dono', async (req, res) => {
+  try {
+    const segredo = process.env.CNJ_RELAY_TOKEN || '';
+    const recebido = String(req.headers['x-relay-token'] || '');
+    if (!segredo || recebido.length !== segredo.length
+      || !crypto.timingSafeEqual(Buffer.from(recebido), Buffer.from(segredo))) return res.status(403).json({ ok: false });
+    const assunto = String((req.body && req.body.assunto) || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 150);
+    const html = String((req.body && req.body.html) || '');
+    if (assunto.length < 5 || html.length < 20 || html.length > 200000) return res.status(400).json({ ok: false, motivo: 'assunto ou corpo inválido' });
+    const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+    if (rotinaEnvios.dia !== hoje) { rotinaEnvios.dia = hoje; rotinaEnvios.n = 0; }
+    if (++rotinaEnvios.n > 12) return res.status(429).json({ ok: false, motivo: 'limite diário' });
+    const { rows: [dono] } = await query(`SELECT email FROM contas WHERE id = 1`);
+    if (!dono || !dono.email) return res.status(503).json({ ok: false, motivo: 'dono sem e-mail' });
+    const por = await enviarEmail({ para: dono.email, assunto, html });
+    console.log('[ROTINA] e-mail ao dono enviado:', assunto.slice(0, 60), '·', por);
+    res.json({ ok: true, por });
+  } catch (e) {
+    console.error('[ROTINA] e-mail ao dono falhou:', e.message);
+    res.status(502).json({ ok: false, motivo: 'envio falhou' });
+  }
+});
+
 app.get('/api/health', (req, res) => {
   res.json({ success: true, timestamp: new Date().toISOString(), version: '2.3.0-contas', db: 'postgresql' });
 });
