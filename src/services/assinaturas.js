@@ -78,7 +78,13 @@ async function conferirAutomatico(conta) {
       await avisarDono('🔁 Pix Automático ligado no Juds Brasil', [
         `Escritório: ${mudou[0].nome}` + (mudou[0].email ? ` (${mudou[0].email})` : ''),
         'A mensalidade passa a ser paga sozinha, todo mês, pelo banco do cliente.']);
-    if (mudou.length && AUTOMATICO_ENCERRADO.includes(a.status))
+    // Nunca chegou a ligar (o QR venceu sem pagamento ou o banco não confirmou): é só um recado, nada foi desligado.
+    if (mudou.length && AUTOMATICO_ENCERRADO.includes(a.status) && atual.status !== 'ACTIVE')
+      await avisarDono('ℹ️ Pix Automático não foi concluído no Juds Brasil', [
+        `Escritório: ${mudou[0].nome}` + (mudou[0].email ? ` (${mudou[0].email})` : ''),
+        'O cliente gerou o QR Code do Pix Automático, mas não pagou por ele ou não autorizou no banco dentro de 1 hora.',
+        'Nada foi cobrado por esse QR e nada foi desligado. Ele pode tentar de novo quando quiser.']);
+    else if (mudou.length && AUTOMATICO_ENCERRADO.includes(a.status))
       await avisarDono('⚠️ Pix Automático desligado no Juds Brasil', [
         `Escritório: ${mudou[0].nome}` + (mudou[0].email ? ` (${mudou[0].email})` : ''),
         a.status === 'REFUSED' ? 'O banco do cliente não confirmou a autorização.' : 'A autorização foi encerrada. As próximas mensalidades voltam a depender do Pix normal.']);
