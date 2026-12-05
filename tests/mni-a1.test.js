@@ -83,10 +83,11 @@ function bancoFalso() {
     const guardado = db.cert.get(7);
     assert.ok(guardado && guardado.pfx_cifrado && !guardado.pfx_cifrado.includes('senha123'), 'senha não pode aparecer em claro');
     // A rotina diária deve decifrar e chamar o consultar com o pfx (não com senha de login).
-    let recebeuPfx = false;
-    const consultar = async (op) => { recebeuPfx = Buffer.isBuffer(op.pfx) && op.pfx.length === pfx.length; return { sucesso: true, movimentos: [] }; };
+    let recebeuPfx = false, recebeuSenha = false;
+    const consultar = async (op) => { recebeuPfx = Buffer.isBuffer(op.pfx) && op.pfx.length === pfx.length; recebeuSenha = op.passphrase === 'senha123'; return { sucesso: true, movimentos: [] }; };
     const relato = await mni.conferirTodas({ db, consultar, intervaloMs: 0 });
     assert.strictEqual(recebeuPfx, true, 'a rotina devia passar o certificado decifrado');
+    assert.strictEqual(recebeuSenha, true, 'a rotina devia passar a senha do .pfx (passphrase)');
     assert.strictEqual(relato.contas, 1);
   });
 

@@ -40,6 +40,9 @@ const DICA_BOA = [
     assert.strictEqual(d.dicaAceitavel(DICA_BOA + '\n📌 REsp 1.234.567 diz que...', FICHA), false);
     assert.strictEqual(d.dicaAceitavel(DICA_BOA + '\n📅 25/12/2030 prazo', FICHA), false); // data nova
     assert.strictEqual(d.dicaAceitavel('sem cabeçalho', FICHA), false);
+    // Linhas com emoji, mas SEM o cabeçalho 🤝 ou SEM o aviso ⚠️: tem de recusar mesmo assim.
+    assert.strictEqual(d.dicaAceitavel('🔎 Buscar: cartão RCC\n⚠️ Aviso: rascunho.', FICHA), false, 'faltou o 🤝');
+    assert.strictEqual(d.dicaAceitavel('🤝 Dica de acordo: proponha devolução.\n🔎 Buscar: cartão RCC', FICHA), false, 'faltou o ⚠️');
   });
 
   await t('sugerirDica devolve texto + termos + links quando a IA responde certo', async () => {

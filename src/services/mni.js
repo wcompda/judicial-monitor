@@ -169,7 +169,7 @@ async function conferirTodas(opcoes = {}) {
     for (const p of processos.filter(x => so20(x.numero).slice(13, 16) === '813')) {
       relato.processos++;
       let r;
-      try { r = await consultar(c.cert ? { usuario: c.usuario, numero: p.numero, pfx } : { usuario: c.usuario, senha, numero: p.numero }); } catch (e) { relato.erros.push(`${p.numero}: ${e.message}`); continue; }
+      try { r = await consultar(c.cert ? { usuario: c.usuario, numero: p.numero, pfx, passphrase: senha } : { usuario: c.usuario, senha, numero: p.numero }); } catch (e) { relato.erros.push(`${p.numero}: ${e.message}`); continue; }
       await query(`UPDATE ${tabela} SET ultimo_teste = $2 WHERE conta_id = $1`, [c.conta_id, r.sucesso ? 'ok' : `falhou: ${r.mensagem}`.slice(0, 200)]);
       if (!r.sucesso) { relato.erros.push(`${p.numero}: ${r.mensagem}`); if (/senha|autentic|usu[aá]rio/i.test(r.mensagem)) break; continue; }
       for (const m of r.movimentos) {
