@@ -7,7 +7,9 @@ module.exports = function registrarRotasDeDados(app, { query, autenticar, isAdmi
   const contaDe = (req) => req.usuario.conta_id;
   const ehPlataforma = (req) => isAdmin(req) && contaDe(req) === 1;
   const ORDEM_RISCO = `CASE p.risco WHEN 'vermelho' THEN 1 WHEN 'amarelo' THEN 2 WHEN 'verde' THEN 3 ELSE 4 END`;
-  const NOVAS = `(SELECT COUNT(*) FROM movimentacoes m WHERE m.processo_id = p.id AND m.created_at > cp.lido_em)`;
+  // Andamento lido com a chave ou o login de UMA conta (conta_id preenchido) só aparece para ela.
+  const VISIVEL = `(m.conta_id IS NULL OR m.conta_id = cp.conta_id)`;
+  const NOVAS = `(SELECT COUNT(*) FROM movimentacoes m WHERE m.processo_id = p.id AND m.created_at > cp.lido_em AND ${VISIVEL})`;
 
   async function vinculado(req, processoId) {
     const { rows } = await query(`SELECT 1 FROM conta_processos WHERE conta_id = $1 AND processo_id = $2`, [contaDe(req), processoId]);
@@ -77,7 +79,7 @@ module.exports = function registrarRotasDeDados(app, { query, autenticar, isAdmi
     try {
       const { rows } = await query(`
         SELECT p.*, cp.observacoes AS observacoes,
-          (SELECT COUNT(*) FROM movimentacoes m WHERE m.processo_id = p.id) AS total_movs,
+          (SELECT COUNT(*) FROM movimentacoes m WHERE m.processo_id = p.id AND ${VISIVEL}) AS total_movs,
           ${NOVAS} AS movs_novas
         FROM processos p JOIN conta_processos cp ON cp.processo_id = p.id AND cp.conta_id = $1
         ORDER BY ${ORDEM_RISCO}, p.updated_at DESC
@@ -95,7 +97,7 @@ module.exports = function registrarRotasDeDados(app, { query, autenticar, isAdmi
       );
       if (!rows.length) return naoEncontrado(res);
       const processo = rows[0];
-      const { rows: movs } = await query(`SELECT * FROM movimentacoes WHERE processo_id = $1 ORDER BY data DESC LIMIT 50`, [req.params.id]);
+      const { rows: movs } = await query(`SELECT * FROM movimentacoes WHERE processo_id = $1 AND (conta_id IS NULL OR conta_id = $2) ORDER BY data DESC LIMIT 50`, [req.params.id, contaDe(req)]);
       try { processo.partes = JSON.parse(processo.partes || '[]'); } catch { processo.partes = []; }
       res.json({ success: true, data: { ...processo, movimentacoes: movs } });
     } catch (e) { erro(res, e); }
@@ -233,8 +235,8 @@ module.exports = function registrarRotasDeDados(app, { query, autenticar, isAdmi
     try {
       const { rows: processos } = await query(`
         SELECT p.*, ${NOVAS} AS novas,
-          (SELECT MAX(m.data) FROM movimentacoes m WHERE m.processo_id = p.id) AS ultima_mov,
-          (SELECT m.descricao FROM movimentacoes m WHERE m.processo_id = p.id ORDER BY m.data DESC LIMIT 1) AS ultima_desc
+          (SELECT MAX(m.data) FROM movimentacoes m WHERE m.processo_id = p.id AND ${VISIVEL}) AS ultima_mov,
+          (SELECT m.descricao FROM movimentacoes m WHERE m.processo_id = p.id AND ${VISIVEL} ORDER BY m.data DESC LIMIT 1) AS ultima_desc
         FROM processos p JOIN conta_processos cp ON cp.processo_id = p.id AND cp.conta_id = $1
         ORDER BY p.risco DESC, p.updated_at DESC
       `, [contaDe(req)]);
@@ -302,7 +304,7 @@ module.exports = function registrarRotasDeDados(app, { query, autenticar, isAdmi
         const { rows } = await query(
           `SELECT p.*, array_agg(m.descricao ORDER BY m.data DESC) AS movs FROM processos p
            JOIN conta_processos cp ON cp.processo_id = p.id AND cp.conta_id = $2
-           LEFT JOIN movimentacoes m ON m.processo_id = p.id WHERE p.id = $1 GROUP BY p.id`, [processoId, contaDe(req)]);
+           LEFT JOIN movimentacoes m ON m.processo_id = p.id AND ${VISIVEL} WHERE p.id = $1 GROUP BY p.id`, [processoId, contaDe(req)]);
         if (rows[0]) {
           const p = rows[0];
           contexto = `Processo: ${p.numero} | Tribunal: ${p.tribunal} | Situação: ${p.situacao}\nMovimentações recentes: ${(p.movs || []).slice(0, 5).join(' | ')}`;
@@ -354,7 +356,7 @@ module.exports = function registrarRotasDeDados(app, { query, autenticar, isAdmi
         query(`SELECT SUM(p.valor_causa) AS total_causa, COUNT(CASE WHEN p.risco='vermelho' THEN 1 END) AS bloqueios ${DA_CONTA}`, c),
         query(`SELECT COUNT(*) AS total, COUNT(CASE WHEN m.risco='vermelho' THEN 1 END) AS criticas, COUNT(CASE WHEN m.risco='verde' THEN 1 END) AS favoraveis
                FROM movimentacoes m JOIN conta_processos cp ON cp.processo_id = m.processo_id AND cp.conta_id = $1
-               WHERE m.created_at > NOW() - INTERVAL '30 days'`, c),
+               WHERE m.created_at > NOW() - INTERVAL '30 days' AND ${VISIVEL}`, c),
       ]);
       res.json({ success: true, data: {
         processos: totais.rows[0], por_risco: porRisco.rows, por_tribunal: porTribunal.rows,

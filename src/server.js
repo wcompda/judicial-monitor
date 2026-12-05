@@ -366,6 +366,28 @@ async function start() {
       .catch(e => console.error('[PAUTA]', e.message));
   }, { timezone: 'America/Sao_Paulo' });
 
+  // 🅱️ Leitura oficial MNI (advogados com login do eproc gravado): 5h30 e 18h30, antes da memória.
+  cron.schedule('30 5,18 * * *', () => {
+    require('./services/mni').conferirTodas()
+      .then(r => console.log(`[MNI] ${r.contas} conta(s), ${r.processos} processo(s), ${r.novos} movimento(s) novo(s), ${r.erros.length} erro(s)`))
+      .catch(e => console.error('[MNI]', e.message));
+  }, { timezone: 'America/Sao_Paulo' });
+
+  // 🅰️ Leitura com chave (quem não é advogado): 9h manda o código do tribunal a cada pessoa com chave
+  // gravada cujo processo não é aberto há 3 dias. Só a pessoa digita o código.
+  cron.schedule('0 9 * * *', async () => {
+    try {
+      const { query } = require('./database/db');
+      await require('./services/eproc-chave').prepararTabelas(query);
+      await require('./services/cofre-chaves').prepararTabela(query);
+      const { rows } = await query(
+        `SELECT DISTINCT u.telegram_chat_id FROM usuarios u JOIN processo_chaves pc ON pc.conta_id = COALESCE(u.conta_id, 1)
+         WHERE u.ativo = 1 AND u.telegram_chat_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM leituras_chave l WHERE l.processo_id = pc.processo_id AND l.status = 'lida' AND l.created_at > NOW() - INTERVAL '3 days')`);
+      for (const r of rows) await require('./rotas-conta').pedirLeituraComChave(query, r.telegram_chat_id);
+    } catch (e) { console.error('[CHAVE]', e.message); }
+  }, { timezone: 'America/Sao_Paulo' });
+
   // 🧠 Memória viva: 6h e 19h o Nemotron junta as novidades na ficha de cada processo (aprende dia a dia).
   cron.schedule('0 6,19 * * *', () => {
     require('./services/memoria-processo').atualizarTodas()

@@ -9,16 +9,20 @@ const MAX_FICHA = 3500;
 const MAX_NOVIDADES = 25;
 
 async function prepararTabelas(query) {
+  // Uma ficha por processo E por conta: o que uma conta leu com a própria chave/login não vaza para outra.
   await query(`CREATE TABLE IF NOT EXISTS processo_memoria (
-    processo_id TEXT PRIMARY KEY,
+    processo_id TEXT NOT NULL,
+    conta_id INTEGER NOT NULL,
     texto TEXT NOT NULL,
     versao INTEGER NOT NULL DEFAULT 1,
     atualizado_em TIMESTAMPTZ DEFAULT NOW(),
-    ultima_mov_id INTEGER DEFAULT 0
+    ultima_mov_id INTEGER DEFAULT 0,
+    PRIMARY KEY (processo_id, conta_id)
   )`);
   await query(`CREATE TABLE IF NOT EXISTS processo_memoria_hist (
     id SERIAL PRIMARY KEY,
     processo_id TEXT NOT NULL,
+    conta_id INTEGER NOT NULL,
     versao INTEGER NOT NULL,
     texto TEXT NOT NULL,
     por TEXT,
@@ -27,6 +31,14 @@ async function prepararTabelas(query) {
 }
 
 const datasDe = (t) => new Set(String(t || '').match(/\b\d{2}\/\d{2}\/\d{4}\b/g) || []);
+
+// Trava da ficha: precisa ter as linhas-guia e não pode trazer data que não esteja nas fontes.
+function fichaAceitavel(texto, fontes) {
+  const t = String(texto || '');
+  if (!t || !t.includes('📌') || !t.includes('🧭')) return false;
+  const permitidas = datasDe(fontes);
+  return [...datasDe(t)].every(d => permitidas.has(d));
+}
 
 function fichaInicial(p) {
   return [
@@ -56,7 +68,6 @@ async function reescreverComNemotron(fichaAntiga, novidades) {
     '5) Responda só com a ficha.',
     '', 'FICHA ATUAL:', fichaAntiga, '', 'NOVIDADES:', textoNovidades,
   ].join('\n');
-  const permitidas = new Set([...datasDe(fichaAntiga), ...datasDe(textoNovidades)]);
   for (const modelo of modelos) {
     try {
       const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
@@ -72,10 +83,7 @@ async function reescreverComNemotron(fichaAntiga, novidades) {
       if (!r.ok) continue;
       const j = await r.json();
       const t = String(j?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-      if (!t || !t.includes('📌') || !t.includes('🧭')) continue;
-      // Trava: nenhuma data pode aparecer do nada.
-      const inventadas = [...datasDe(t)].filter(d => !permitidas.has(d));
-      if (inventadas.length) continue;
+      if (!fichaAceitavel(t, `${fichaAntiga}\n${textoNovidades}`)) continue; // nenhuma data pode aparecer do nada
       return t.slice(0, MAX_FICHA);
     } catch (_) { /* tenta o próximo modelo */ }
   }
@@ -87,18 +95,20 @@ function juntarSemIA(fichaAntiga, novidades) {
   return `${fichaAntiga}\n${linhas.join('\n')}`.slice(-MAX_FICHA);
 }
 
-// Atualiza a ficha de UM processo com as movimentações novas desde a última vez.
+// Atualiza a ficha de UM processo, para UMA conta, com as movimentações que essa conta pode ver.
 async function atualizarProcesso(query, processo, opcoes = {}) {
+  const contaId = opcoes.contaId;
+  if (!contaId) throw new Error('conta não informada para a ficha');
   await prepararTabelas(query);
-  const { rows: [atual] } = await query(`SELECT * FROM processo_memoria WHERE processo_id = $1`, [processo.id]);
+  const { rows: [atual] } = await query(`SELECT * FROM processo_memoria WHERE processo_id = $1 AND conta_id = $2`, [processo.id, contaId]);
   const desde = atual ? atual.ultima_mov_id : 0;
   const { rows: novas } = await query(
-    `SELECT id, data, descricao FROM movimentacoes WHERE processo_id = $1 AND id > $2 ORDER BY id LIMIT ${MAX_NOVIDADES}`,
-    [processo.id, desde]);
+    `SELECT id, data, descricao FROM movimentacoes WHERE processo_id = $1 AND id > $2 AND (conta_id IS NULL OR conta_id = $3) ORDER BY id LIMIT ${MAX_NOVIDADES}`,
+    [processo.id, desde, contaId]);
   if (atual && !novas.length) return { processo_id: processo.id, mudou: false };
   const antiga = atual ? atual.texto : fichaInicial(processo);
   if (!novas.length) {
-    await query(`INSERT INTO processo_memoria (processo_id, texto) VALUES ($1,$2) ON CONFLICT (processo_id) DO NOTHING`, [processo.id, antiga]);
+    await query(`INSERT INTO processo_memoria (processo_id, conta_id, texto) VALUES ($1,$2,$3) ON CONFLICT (processo_id, conta_id) DO NOTHING`, [processo.id, contaId, antiga]);
     return { processo_id: processo.id, mudou: true, por: 'inicial' };
   }
   const reescrever = opcoes.reescrever || reescreverComNemotron;
@@ -107,11 +117,11 @@ async function atualizarProcesso(query, processo, opcoes = {}) {
   const por = daIA ? 'nemotron' : 'sem-ia';
   const ultima = novas[novas.length - 1].id;
   const versao = atual ? atual.versao + 1 : 1;
-  if (atual) await query(`INSERT INTO processo_memoria_hist (processo_id, versao, texto, por) VALUES ($1,$2,$3,'anterior')`, [processo.id, atual.versao, atual.texto]);
+  if (atual) await query(`INSERT INTO processo_memoria_hist (processo_id, conta_id, versao, texto, por) VALUES ($1,$2,$3,$4,'anterior')`, [processo.id, contaId, atual.versao, atual.texto]);
   await query(
-    `INSERT INTO processo_memoria (processo_id, texto, versao, ultima_mov_id, atualizado_em) VALUES ($1,$2,$3,$4,NOW())
-     ON CONFLICT (processo_id) DO UPDATE SET texto = $2, versao = $3, ultima_mov_id = $4, atualizado_em = NOW()`,
-    [processo.id, nova, versao, ultima]);
+    `INSERT INTO processo_memoria (processo_id, conta_id, texto, versao, ultima_mov_id, atualizado_em) VALUES ($1,$2,$3,$4,$5,NOW())
+     ON CONFLICT (processo_id, conta_id) DO UPDATE SET texto = $3, versao = $4, ultima_mov_id = $5, atualizado_em = NOW()`,
+    [processo.id, contaId, nova, versao, ultima]);
   return { processo_id: processo.id, mudou: true, por, versao, novidades: novas.length };
 }
 
@@ -120,16 +130,16 @@ async function atualizarTodas(opcoes = {}) {
   const { query } = opcoes.db || require('../database/db');
   await prepararTabelas(query);
   const { rows } = await query(
-    `SELECT DISTINCT p.id, p.numero, p.tribunal, p.classe, p.assunto, p.partes
-     FROM processos p JOIN conta_processos cp ON cp.processo_id = p.id ORDER BY p.numero`);
+    `SELECT p.id, p.numero, p.tribunal, p.classe, p.assunto, p.partes, cp.conta_id
+     FROM processos p JOIN conta_processos cp ON cp.processo_id = p.id ORDER BY p.numero, cp.conta_id`);
   const relato = { processos: rows.length, atualizados: 0, com_ia: 0, sem_ia: 0, erros: [] };
   for (const p of rows) {
     try {
-      const r = await atualizarProcesso(query, p, opcoes);
+      const r = await atualizarProcesso(query, p, { ...opcoes, contaId: p.conta_id });
       if (r.mudou) { relato.atualizados++; if (r.por === 'nemotron') relato.com_ia++; if (r.por === 'sem-ia') relato.sem_ia++; }
     } catch (e) { relato.erros.push(`${p.numero}: ${e.message}`); }
   }
   return relato;
 }
 
-module.exports = { atualizarTodas, atualizarProcesso, reescreverComNemotron, fichaInicial, juntarSemIA, prepararTabelas };
+module.exports = { atualizarTodas, atualizarProcesso, reescreverComNemotron, fichaInicial, juntarSemIA, prepararTabelas, fichaAceitavel };

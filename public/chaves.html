@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chaves e leitura automática · Monitor Judicial</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: #1e40af; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; padding: 24px 16px; }
+    .cartao { max-width: 760px; margin: 0 auto 16px; background: #fff; border-radius: 16px; padding: 24px 22px; box-shadow: 0 6px 0 rgba(15, 23, 42, .25); }
+    h1 { font-size: 22px; margin: 0 0 4px; text-align: center; }
+    h2 { font-size: 17px; margin: 0 0 6px; }
+    .sub { text-align: center; color: #64748b; font-size: 14px; margin: 0 0 18px; line-height: 1.5; }
+    .explica { color: #475569; font-size: 14px; line-height: 1.55; margin: 0 0 14px; }
+    .proc { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+    .numero { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+    .estado { font-size: 13px; color: #64748b; margin: 2px 0 10px; }
+    .linha { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+    .campo { flex: 1 1 160px; }
+    label { font-size: 12px; color: #475569; display: block; margin-bottom: 4px; }
+    input { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #eef2ff; font-size: 15px; font-family: inherit; }
+    input:focus, button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #93c5fd; outline-offset: 1px; }
+    button { padding: 11px 14px; border: 0; border-radius: 8px; background: #1e40af; color: #fff; font-weight: 700; font-size: 14px; cursor: pointer; font-family: inherit; }
+    button.leve { background: #fff; color: #1e40af; border: 1px solid #1e40af; }
+    button.perigo { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
+    button:disabled { opacity: .6; cursor: default; }
+    .selo { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: #ecfdf5; color: #166534; }
+    .selo.nao { background: #f1f5f9; color: #475569; }
+    details { margin-top: 10px; }
+    summary { cursor: pointer; color: #1e40af; font-weight: 600; font-size: 14px; }
+    .ficha { white-space: pre-wrap; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; font-size: 14px; line-height: 1.55; margin-top: 8px; }
+    .aviso { font-size: 13px; margin-top: 8px; min-height: 18px; }
+    .aviso.ok { color: #166534; }
+    .aviso.erro { color: #b91c1c; }
+    .passos { margin: 0; padding-left: 0; list-style: none; font-size: 14px; line-height: 1.6; color: #334155; }
+    .demo { max-width: 760px; margin: 0 auto 12px; background: #fef3c7; color: #92400e; border-radius: 10px; padding: 10px 14px; font-size: 13px; font-weight: 600; text-align: center; }
+    .vazio, .carregando { text-align: center; color: #64748b; padding: 20px 0; }
+    .voltar { display: block; text-align: center; margin-top: 6px; color: #fff; font-weight: 600; }
+    .rodape { text-align: center; color: rgba(255, 255, 255, .7); font-size: 12px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div id="demo" class="demo" hidden>👀 Prévia com dados de exemplo — nada aqui é real nem foi gravado.</div>
+
+  <main class="cartao">
+    <h1>🔑 Chaves e leitura automática</h1>
+    <p class="sub">🤖 O Juds abre seus processos no eproc do TJMG e a IA mantém uma ficha de cada um, atualizada todo dia.</p>
+    <ul class="passos">
+      <li>📅 <b>Audiências:</b> o Juds confere a pauta do tribunal às 7h30 e às 17h30 e avisa no Telegram. Não precisa de nada.</li>
+      <li>🔑 <b>Com a chave do processo</b> (para a parte, sem advogado): o tribunal pede um código de 4 letras. O Juds manda a imagem no seu Telegram e você responde. Leva 10 segundos.</li>
+      <li>⚖️ <b>Advogado:</b> com o login do eproc, a leitura é 100% sozinha (serviço oficial do tribunal), às 5h30 e às 18h30.</li>
+      <li>🧠 <b>Ficha do processo:</b> às 6h e às 19h a IA junta as novidades. Ela não inventa datas; se errar, a ficha anterior fica guardada.</li>
+    </ul>
+  </main>
+
+  <section class="cartao" aria-labelledby="t-proc">
+    <h2 id="t-proc">📂 Seus processos</h2>
+    <p class="explica">✍️ A chave tem 12 números e vem no papel que o fórum entrega. Ela fica guardada com cadeado e nunca aparece inteira de novo.</p>
+    <div id="lista" class="carregando">⏳ Carregando…</div>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-adv">
+    <h2 id="t-adv">⚖️ Sou advogado: leitura 100% automática</h2>
+    <p class="explica">🔐 Use o mesmo usuário e senha do eproc do TJMG. A senha fica cifrada e não volta para a tela. Só o administrador do escritório grava.</p>
+    <div id="mni-estado" class="estado">⏳ Conferindo…</div>
+    <div class="linha">
+      <div class="campo"><label for="mni-usuario">👤 Usuário do eproc</label><input id="mni-usuario" autocomplete="username" /></div>
+      <div class="campo"><label for="mni-senha">🔒 Senha do eproc</label><input id="mni-senha" type="password" autocomplete="current-password" /></div>
+      <button id="mni-gravar">💾 Ligar</button>
+      <button id="mni-apagar" class="perigo">🗑️ Desligar</button>
+    </div>
+    <div id="mni-aviso" class="aviso" role="status"></div>
+  </section>
+
+  <a class="voltar" href="/">⬅️ Voltar ao Monitor Judicial</a>
+  <p class="rodape">JudicialMonitor • WCOMTECNOLOGIA</p>
+
+  <script>
+    const DEMO = new URLSearchParams(location.search).has('demo');
+    let token = null;
+    try { token = localStorage.getItem('jm_token'); } catch (e) {}
+
+    const EXEMPLO = {
+      '/api/processos': { data: [
+        { id: 'a', numero: '1062203-64.2026.8.13.0702', tribunal: 'TJMG' },
+        { id: 'b', numero: '1058499-43.2026.8.13.0702', tribunal: 'TJMG' },
+      ] },
+      '/api/processos/a/chave': { data: { tem_chave: true, mascara: '12••••90', atualizada_em: '2026-12-05T18:00:00Z' } },
+      '/api/processos/b/chave': { data: { tem_chave: false } },
+      '/api/processos/a/memoria': { data: { versao: 3, atualizado_em: '2026-12-05T19:00:00Z', texto:
+        '⚖️ Processo 1062203-64.2026.8.13.0702 (TJMG)\n📂 Classe: Procedimento do Juizado Especial Cível\n📌 Situação agora: emenda aceita, liminar negada, banco mandado citar.\n🗓️ Próximas datas: nenhuma conhecida.\n🧭 O que fazer agora: aguardar a citação e a data da conciliação; o Juds avisa.\n🕓 Linha do tempo:\n- 03/12/2026: decisão acolheu a emenda, indeferiu a tutela e mandou citar o banco.' } },
+      '/api/processos/b/memoria': { data: null },
+      '/api/conta/mni': { data: { ligado: false } },
+    };
+
+    function el(tag, attrs, filhos) {
+      const n = document.createElement(tag);
+      Object.entries(attrs || {}).forEach(([k, v]) => { if (k === 'text') n.textContent = v; else n.setAttribute(k, v); });
+      (filhos || []).forEach(f => f && n.appendChild(f));
+      return n;
+    }
+
+    async function api(caminho, opcoes) {
+      if (DEMO) {
+        if (opcoes && opcoes.method && opcoes.method !== 'GET') return { message: '👀 Prévia: nada foi gravado.' };
+        return EXEMPLO[caminho] || { data: null };
+      }
+      const r = await fetch(caminho, { ...opcoes, headers: { 'Content-Type': 'application/json', 'x-token': token || '' } });
+      if (r.status === 401) { location.href = '/login'; throw new Error('Sessão expirada'); }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.success === false) throw new Error(j.message || 'Não foi possível concluir. Tente de novo.');
+      return j;
+    }
+
+    function avisar(n, texto, ok) { n.textContent = texto; n.className = 'aviso ' + (ok ? 'ok' : 'erro'); }
+    const quando = (d) => d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+
+    async function cartaoDoProcesso(p) {
+      const [{ data: ch }, { data: mem }] = await Promise.all([api(`/api/processos/${p.id}/chave`), api(`/api/processos/${p.id}/memoria`)]);
+      const aviso = el('div', { class: 'aviso', role: 'status' });
+      const entrada = el('input', { id: 'ch-' + p.id, inputmode: 'numeric', maxlength: '12', placeholder: ch && ch.tem_chave ? '🔒 ' + ch.mascara : '000000000000' });
+      const gravar = el('button', { text: ch && ch.tem_chave ? '🔁 Trocar chave' : '💾 Guardar chave' });
+      const ler = el('button', { class: 'leve', text: '📲 Atualizar agora pelo Telegram' });
+      if (!(ch && ch.tem_chave)) ler.disabled = true;
+
+      gravar.onclick = async () => {
+        gravar.disabled = true;
+        try { const j = await api(`/api/processos/${p.id}/chave`, { method: 'POST', body: JSON.stringify({ chave: entrada.value }) }); avisar(aviso, j.message || '🔑 Chave guardada.', true); entrada.value = ''; ler.disabled = false; }
+        catch (e) { avisar(aviso, '❌ ' + e.message, false); }
+        gravar.disabled = false;
+      };
+      ler.onclick = async () => {
+        ler.disabled = true;
+        try { const j = await api(`/api/processos/${p.id}/ler-com-chave`, { method: 'POST' }); avisar(aviso, j.message || '📲 Código enviado no Telegram.', true); }
+        catch (e) { avisar(aviso, '❌ ' + e.message, false); }
+        ler.disabled = false;
+      };
+
+      const estado = ch && ch.tem_chave
+        ? el('span', { class: 'selo', text: `🔑 Chave guardada (${ch.mascara})` })
+        : el('span', { class: 'selo nao', text: '➕ Sem chave ainda' });
+      const ficha = mem
+        ? el('details', {}, [el('summary', { text: `🧠 Ficha do processo (atualizada ${quando(mem.atualizado_em)})` }), el('div', { class: 'ficha', text: mem.texto })])
+        : el('div', { class: 'estado', text: '🧠 A ficha aparece depois da primeira leitura.' });
+
+      return el('div', { class: 'proc' }, [
+        el('div', { class: 'numero', text: `⚖️ ${p.numero}` }),
+        el('div', { class: 'estado' }, [estado]),
+        el('div', { class: 'linha' }, [el('div', { class: 'campo' }, [el('label', { for: 'ch-' + p.id, text: '🔑 Chave do processo (12 números)' }), entrada]), gravar, ler]),
+        aviso, ficha,
+      ]);
+    }
+
+    async function carregar() {
+      const lista = document.getElementById('lista');
+      try {
+        const { data } = await api('/api/processos');
+        const tjmg = (data || []).filter(p => String(p.numero || '').replace(/\D/g, '').slice(13, 16) === '813');
+        lista.className = ''; lista.textContent = '';
+        if (!tjmg.length) { lista.className = 'vazio'; lista.textContent = '📭 Nenhum processo do TJMG acompanhado ainda.'; return; }
+        for (const p of tjmg) lista.appendChild(await cartaoDoProcesso(p));
+      } catch (e) { lista.className = 'vazio'; lista.textContent = '❌ ' + e.message; }
+    }
+
+    async function carregarMNI() {
+      const estado = document.getElementById('mni-estado');
+      try {
+        const { data } = await api('/api/conta/mni');
+        estado.textContent = data && data.ligado
+          ? `🟢 Ligado com o usuário ${data.usuario}. Última leitura: ${data.ultimo_teste || 'ainda não rodou'}.`
+          : '⚪ Desligado. Grave o login para o Juds ler sozinho.';
+      } catch (e) { estado.textContent = '❌ ' + e.message; }
+    }
+
+    document.getElementById('mni-gravar').onclick = async () => {
+      const a = document.getElementById('mni-aviso');
+      try {
+        const j = await api('/api/conta/mni', { method: 'POST', body: JSON.stringify({ usuario: document.getElementById('mni-usuario').value, senha: document.getElementById('mni-senha').value }) });
+        document.getElementById('mni-senha').value = ''; avisar(a, j.message, true); carregarMNI();
+      } catch (e) { avisar(a, '❌ ' + e.message, false); }
+    };
+    document.getElementById('mni-apagar').onclick = async () => {
+      const a = document.getElementById('mni-aviso');
+      try { const j = await api('/api/conta/mni', { method: 'DELETE' }); avisar(a, j.message, true); carregarMNI(); }
+      catch (e) { avisar(a, '❌ ' + e.message, false); }
+    };
+
+    if (DEMO) document.getElementById('demo').hidden = false;
+    carregar(); carregarMNI();
+  </script>
+</body>
+</html>

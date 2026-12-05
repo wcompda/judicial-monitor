@@ -391,6 +391,8 @@ async function initSchema() {
   await query(`ALTER TABLE contas ADD COLUMN IF NOT EXISTS pix_automatico_assinatura TEXT`);
   await query(`CREATE TABLE IF NOT EXISTS funil_eventos (dia DATE NOT NULL, evento TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (dia, evento))`);
   await query(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telegram_chat_id TEXT`);
+  // Andamento lido com a chave/login de uma conta: só ela vê (NULL = público, todas as contas veem).
+  await query(`ALTER TABLE movimentacoes ADD COLUMN IF NOT EXISTS conta_id INTEGER`);
   await query(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telegram_codigo TEXT`);
   // Primeira vez: tudo o que já existia passa a ser da conta 1 (a do dono da plataforma).
   const { rows: jaMigrou } = await query(`SELECT 1 FROM config WHERE chave = 'migracao_contas'`);

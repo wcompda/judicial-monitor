@@ -67,6 +67,15 @@ function bancoFalso(processos, contas = []) {
     assert.strictEqual(db.movs[0][3], 0); // sem envio no teste
   });
 
+  await t('trava do aviso: IA que muda data, hora ou sala é recusada', () => {
+    const [a] = p.lerPauta(LINHA);
+    const certo = p.textoPronto(a);
+    assert.strictEqual(p.avisoAceitavel(certo, a), true);
+    assert.strictEqual(p.avisoAceitavel(certo.replace('14:00', '15:00'), a), false);
+    assert.strictEqual(p.avisoAceitavel(certo.replace('11/02/2027', '12/02/2027'), a), false);
+    assert.strictEqual(p.avisoAceitavel(certo.replace('SALA 01', 'SALA 02'), a), false);
+  });
+
   await t('sem chave da NVIDIA usa o texto pronto (não trava)', async () => {
     const antes = process.env.NVIDIA_API_KEY; delete process.env.NVIDIA_API_KEY;
     const [a] = p.lerPauta(LINHA);
@@ -74,5 +83,5 @@ function bancoFalso(processos, contas = []) {
     if (antes) process.env.NVIDIA_API_KEY = antes;
   });
 
-  console.log(`\n${ok} de 5 verificações passaram`);
+  console.log(`\n${ok} de 6 verificações passaram`);
 })().catch(e => { console.error('❌', e.message); process.exit(1); });

@@ -104,6 +104,9 @@ function textoPronto(a, processo) {
   return linhas.filter(l => l !== null).join('\n');
 }
 
+// Trava do aviso: o texto da IA só vale se trouxer exatamente número, data, hora e sala lidos da pauta.
+const avisoAceitavel = (t, a) => !!t && t.includes(a.numero) && t.includes(a.data) && t.includes(a.hora) && (!a.sala || t.includes(a.sala));
+
 // Nemotron (NVIDIA, grátis) reescreve o aviso em português simples, com emojis em cada linha.
 // Nunca inventa dado: recebe só os campos lidos da pauta e o texto pronto como base.
 async function textoComNemotron(a, base) {
@@ -133,7 +136,7 @@ async function textoComNemotron(a, base) {
       const j = await r.json();
       let t = String(j?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
       // Trava de segurança: o texto da IA só vale se trouxer exatamente o número, a data e a hora lidos.
-      if (t && t.includes(a.numero) && t.includes(a.data) && t.includes(a.hora)) return t.slice(0, 1500);
+      if (avisoAceitavel(t, a)) return t.slice(0, 1500);
     } catch (_) { /* tenta o próximo modelo */ }
   }
   return null;
@@ -194,4 +197,4 @@ async function conferirPautas(opcoes = {}) {
   return relato;
 }
 
-module.exports = { conferirPautas, consultarPorNumero, lerPauta, formatarNumeroTJMG, textoPronto, textoComNemotron, chaveDe };
+module.exports = { avisoAceitavel, conferirPautas, consultarPorNumero, lerPauta, formatarNumeroTJMG, textoPronto, textoComNemotron, chaveDe };

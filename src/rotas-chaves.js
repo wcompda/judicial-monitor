@@ -40,11 +40,50 @@ module.exports = function registrarRotasDeChaves(app, { query, autenticar }) {
     } catch (e) { erro(res, e); }
   });
 
+  // 🅰️ Pede agora a leitura com a chave: o código do tribunal vai para o Telegram de quem pediu.
+  app.post('/api/processos/:id/ler-com-chave', autenticar, async (req, res) => {
+    try {
+      if (!(await vinculado(req, req.params.id))) return res.status(404).json({ success: false, message: 'Processo não encontrado' });
+      const { rows: [u] } = req.usuario.usuario_id
+        ? await query(`SELECT telegram_chat_id FROM usuarios WHERE id = $1`, [req.usuario.usuario_id]) : { rows: [] };
+      if (!u || !u.telegram_chat_id) return res.status(400).json({ success: false, message: 'Ligue o Telegram em Avisos: o código do tribunal chega por lá.' });
+      await require('./services/eproc-chave').iniciarLeitura({ query, contaId: contaDe(req), processoId: req.params.id, chatId: u.telegram_chat_id });
+      res.json({ success: true, message: '📲 Mandei o código do tribunal no seu Telegram. Responda lá com as 4 letras.' });
+    } catch (e) { res.status(400).json({ success: false, message: e.message }); }
+  });
+
+  // 🅱️ Login do advogado no eproc para a leitura automática oficial (MNI). A senha nunca volta.
+  app.get('/api/conta/mni', autenticar, async (req, res) => {
+    try {
+      const mni = require('./services/mni');
+      await mni.prepararTabelas(query);
+      const { rows: [c] } = await query(`SELECT usuario, ultimo_teste, updated_at FROM credenciais_mni WHERE conta_id = $1`, [contaDe(req)]);
+      res.json({ success: true, data: c ? { ligado: true, usuario: c.usuario, ultimo_teste: c.ultimo_teste, atualizado_em: c.updated_at } : { ligado: false } });
+    } catch (e) { erro(res, e); }
+  });
+
+  app.post('/api/conta/mni', autenticar, async (req, res) => {
+    try {
+      if (req.usuario.role !== 'admin') return res.status(403).json({ success: false, message: 'Só o administrador do escritório grava o login do eproc.' });
+      await require('./services/mni').gravarCredencial(query, contaDe(req), req.body?.usuario, req.body?.senha);
+      res.json({ success: true, message: '🔐 Login do eproc guardado. A leitura automática roda às 5h30 e às 18h30.' });
+    } catch (e) { res.status(400).json({ success: false, message: e.message }); }
+  });
+
+  app.delete('/api/conta/mni', autenticar, async (req, res) => {
+    try {
+      if (req.usuario.role !== 'admin') return res.status(403).json({ success: false, message: 'Só o administrador do escritório apaga o login do eproc.' });
+      await require('./services/mni').prepararTabelas(query);
+      await query(`DELETE FROM credenciais_mni WHERE conta_id = $1`, [contaDe(req)]);
+      res.json({ success: true, message: '🗑️ Login do eproc apagado.' });
+    } catch (e) { erro(res, e); }
+  });
+
   app.get('/api/processos/:id/memoria', autenticar, async (req, res) => {
     try {
       if (!(await vinculado(req, req.params.id))) return res.status(404).json({ success: false, message: 'Processo não encontrado' });
       await memoria.prepararTabelas(query);
-      const { rows: [m] } = await query(`SELECT texto, versao, atualizado_em FROM processo_memoria WHERE processo_id = $1`, [req.params.id]);
+      const { rows: [m] } = await query(`SELECT texto, versao, atualizado_em FROM processo_memoria WHERE processo_id = $1 AND conta_id = $2`, [req.params.id, contaDe(req)]);
       res.json({ success: true, data: m || null });
     } catch (e) { erro(res, e); }
   });

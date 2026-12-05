@@ -75,4 +75,21 @@ async function iniciar() {
   }
 }
 
-module.exports = { configurado, enviarTelegram, enviarParaConta, iniciar, usuarioDoBot, segredoDoWebhook };
+// Foto com legenda (usada para mostrar o código do tribunal que a PESSOA digita). Devolve true se saiu.
+async function enviarFoto(chatId, imagem, tipo = 'image/png', legenda = '') {
+  if (!configurado() || !chatId || !imagem) return false;
+  try {
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('caption', String(legenda).slice(0, 1000));
+    form.append('photo', new Blob([imagem], { type: tipo }), 'codigo.' + (tipo.split('/')[1] || 'png'));
+    const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendPhoto`, { method: 'POST', body: form, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('Telegram ' + r.status);
+    return true;
+  } catch (e) {
+    console.error('[TELEGRAM] foto falhou:', e.message);
+    return false;
+  }
+}
+
+module.exports = { configurado, enviarTelegram, enviarParaConta, enviarFoto, iniciar, usuarioDoBot, segredoDoWebhook };

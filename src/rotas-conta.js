@@ -9,6 +9,26 @@ const planoDe = (u) => PLANOS[u.conta_plano] || PLANOS.advogado;
 // A conta 1 (dono da plataforma) não tem limite.
 const limiteDePessoas = (u) => (u.conta_id === 1 ? null : planoDe(u).pessoas);
 
+// 🔐 Escolhe o processo com chave lido há mais tempo e manda o código do tribunal para a pessoa digitar.
+async function pedirLeituraComChave(query, chatId) {
+  const leituraChave = require('./services/eproc-chave');
+  await leituraChave.prepararTabelas(query);
+  await require('./services/cofre-chaves').prepararTabela(query);
+  const { rows: [u] } = await query(`SELECT COALESCE(conta_id, 1) AS conta_id FROM usuarios WHERE telegram_chat_id = $1 AND ativo = 1 LIMIT 1`, [String(chatId)]);
+  if (!u) { await telegram.enviarTelegram(chatId, 'Ligue primeiro o Telegram pelo painel do Juds Brasil (Avisos > Ligar o Telegram).'); return false; }
+  const { rows: [p] } = await query(
+    `SELECT pc.processo_id, (SELECT MAX(l.created_at) FROM leituras_chave l WHERE l.processo_id = pc.processo_id AND l.status = 'lida') AS ultima
+     FROM processo_chaves pc WHERE pc.conta_id = $1 ORDER BY ultima NULLS FIRST LIMIT 1`, [u.conta_id]);
+  if (!p) { await telegram.enviarTelegram(chatId, '🔑 Nenhum processo com chave guardada. Grave a chave do processo no painel do Juds.'); return false; }
+  try {
+    await leituraChave.iniciarLeitura({ query, contaId: u.conta_id, processoId: p.processo_id, chatId });
+    return true;
+  } catch (e) {
+    await telegram.enviarTelegram(chatId, `⚠️ Não consegui abrir o tribunal agora: ${e.message}`);
+    return false;
+  }
+}
+
 function registrarRotasDaConta(app, { query, autenticar }) {
   app.get('/api/conta', autenticar, async (req, res) => {
     try {
@@ -66,6 +86,16 @@ function registrarRotasDaConta(app, { query, autenticar }) {
       const chatId = msg && msg.chat && msg.chat.id;
       const texto = String((msg && msg.text) || '').trim();
       if (!chatId) return;
+      // 🔐 Resposta ao código do tribunal (leitura com a chave) ou pedido de atualização.
+      const leituraChave = require('./services/eproc-chave');
+      if (/^[A-Za-z0-9]{4}$/.test(texto)) {
+        const r = await leituraChave.concluirLeitura({ query, chatId, codigo: texto });
+        if (r.tratado) return;
+      }
+      if (/^\/atualizar\b/i.test(texto)) {
+        await pedirLeituraComChave(query, chatId);
+        return;
+      }
       const codigo = (texto.match(/^\/start\s+([A-Za-z0-9_-]{8,40})$/) || [])[1];
       if (!codigo) {
         await telegram.enviarTelegram(chatId, 'Olá! Para receber os avisos do Juds Brasil aqui, abra o painel, entre em "Avisos" e toque em "Ligar o Telegram".');
@@ -226,4 +256,4 @@ function registrarRotasDaConta(app, { query, autenticar }) {
   });
 }
 
-module.exports = { registrarRotasDaConta, PLANOS, limiteDePessoas };
+module.exports = { registrarRotasDaConta, PLANOS, limiteDePessoas, pedirLeituraComChave };

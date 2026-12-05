@@ -22,7 +22,7 @@ async function montarResumo(conta, agora = new Date()) {
     `SELECT p.numero, p.tribunal, m.risco, m.data, m.descricao
      FROM movimentacoes m JOIN conta_processos cp ON cp.processo_id = m.processo_id AND cp.conta_id = $1
      JOIN processos p ON p.id = m.processo_id
-     WHERE m.created_at > $2 AND m.created_at > cp.created_at
+     WHERE m.created_at > $2 AND m.created_at > cp.created_at AND (m.conta_id IS NULL OR m.conta_id = cp.conta_id)
      ORDER BY CASE m.risco WHEN 'vermelho' THEN 1 WHEN 'amarelo' THEN 2 WHEN 'verde' THEN 3 ELSE 4 END, m.created_at DESC`,
     [conta.id, desde]);
   const { rows: [ult] } = await query(`SELECT valor FROM config WHERE chave IN ('ultima_leitura_diario', 'ultima_verificacao') ORDER BY (chave = 'ultima_leitura_diario') DESC LIMIT 1`);

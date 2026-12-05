@@ -5,7 +5,7 @@ process.env.JUDS_COFRE_SEGREDO = 'segredo-de-teste-com-mais-de-32-caracteres-ok'
 const cofre = require('../src/services/cofre-chaves');
 const memoria = require('../src/services/memoria-processo');
 
-let ok = 0; const total = 7;
+let ok = 0; const total = 9;
 const t = (nome, fn) => Promise.resolve(fn()).then(() => { ok++; console.log('✅', nome); });
 
 function bancoFalso() {
@@ -17,12 +17,13 @@ function bancoFalso() {
       if (/INSERT INTO processo_chaves/.test(sql)) { chaves.set(`${a[0]}|${a[1]}`, { chave_cifrada: a[2], mascara: a[3] }); return { rows: [] }; }
       if (/SELECT chave_cifrada FROM processo_chaves/.test(sql)) { const c = chaves.get(`${a[0]}|${a[1]}`); return { rows: c ? [c] : [] }; }
       if (/DELETE FROM processo_chaves/.test(sql)) { chaves.delete(`${a[0]}|${a[1]}`); return { rows: [] }; }
-      if (/SELECT \* FROM processo_memoria WHERE/.test(sql)) { const m = mem.get(a[0]); return { rows: m ? [m] : [] }; }
-      if (/FROM movimentacoes/.test(sql)) return { rows: movs.filter(m => m.processo_id === a[0] && m.id > a[1]) };
+      if (/SELECT \* FROM processo_memoria WHERE/.test(sql)) { const m = mem.get(`${a[0]}|${a[1]}`); return { rows: m ? [m] : [] }; }
+      if (/FROM movimentacoes/.test(sql)) { const filtra = /conta_id IS NULL OR conta_id = \$3/.test(sql); return { rows: movs.filter(m => m.processo_id === a[0] && m.id > a[1] && (!filtra || m.conta_id == null || m.conta_id === a[2])) }; }
       if (/INSERT INTO processo_memoria_hist/.test(sql)) { hist.push(a); return { rows: [] }; }
       if (/INSERT INTO processo_memoria /.test(sql)) {
-        if (/DO NOTHING/.test(sql)) { if (!mem.has(a[0])) mem.set(a[0], { processo_id: a[0], texto: a[1], versao: 1, ultima_mov_id: 0 }); }
-        else mem.set(a[0], { processo_id: a[0], texto: a[1], versao: a[2], ultima_mov_id: a[3] });
+        const k = `${a[0]}|${a[1]}`;
+        if (/DO NOTHING/.test(sql)) { if (!mem.has(k)) mem.set(k, { texto: a[2], versao: 1, ultima_mov_id: 0 }); }
+        else mem.set(k, { texto: a[2], versao: a[3], ultima_mov_id: a[4] });
         return { rows: [] };
       }
       return { rows: [] };
@@ -62,24 +63,43 @@ function bancoFalso() {
 
   await t('memória nasce, aprende com novidade e guarda a versão anterior', async () => {
     const db = bancoFalso();
-    const r0 = await memoria.atualizarProcesso(db.query, P, { reescrever: async () => null });
+    const r0 = await memoria.atualizarProcesso(db.query, P, { contaId: 1, reescrever: async () => null });
     assert.strictEqual(r0.por, 'inicial');
     db.movs.push({ id: 5, processo_id: 'p1', data: '04/12/2026', descricao: 'Decisão: tutela indeferida' });
     const ia = async (antiga, novas) => `${antiga}\n📌 Situação agora: tutela indeferida em ${novas[0].data}\n🧭 O que fazer agora: aguardar audiência`;
-    const r1 = await memoria.atualizarProcesso(db.query, P, { reescrever: ia });
+    const r1 = await memoria.atualizarProcesso(db.query, P, { contaId: 1, reescrever: ia });
     assert.strictEqual(r1.por, 'nemotron'); assert.strictEqual(r1.versao, 2);
-    assert.ok(db.mem.get('p1').texto.includes('tutela indeferida'));
+    assert.ok(db.mem.get('p1|1').texto.includes('tutela indeferida'));
     assert.strictEqual(db.hist.length, 1, 'versão anterior não foi guardada');
-    const r2 = await memoria.atualizarProcesso(db.query, P, { reescrever: ia });
+    const r2 = await memoria.atualizarProcesso(db.query, P, { contaId: 1, reescrever: ia });
     assert.strictEqual(r2.mudou, false, 'releu novidade antiga');
   });
 
   await t('se a IA falhar, a novidade entra crua e nada se perde', async () => {
     const db = bancoFalso();
     db.movs.push({ id: 9, processo_id: 'p1', data: '05/12/2026', descricao: 'Carta devolvida: mudou-se' });
-    const r = await memoria.atualizarProcesso(db.query, P, { reescrever: async () => null });
+    const r = await memoria.atualizarProcesso(db.query, P, { contaId: 1, reescrever: async () => null });
     assert.strictEqual(r.por, 'sem-ia');
-    assert.ok(db.mem.get('p1').texto.includes('Carta devolvida'));
+    assert.ok(db.mem.get('p1|1').texto.includes('Carta devolvida'));
+  });
+
+  await t('o que uma conta leu com a própria chave não entra na ficha de outra conta', async () => {
+    const db = bancoFalso();
+    db.movs.push({ id: 1, processo_id: 'p1', data: '01/12/2026', descricao: 'Publicação no Diário (público)', conta_id: null });
+    db.movs.push({ id: 2, processo_id: 'p1', data: '02/12/2026', descricao: 'Evento lido com a chave do escritório A', conta_id: 1 });
+    await memoria.atualizarProcesso(db.query, P, { contaId: 1, reescrever: async () => null });
+    await memoria.atualizarProcesso(db.query, P, { contaId: 2, reescrever: async () => null });
+    assert.ok(db.mem.get('p1|1').texto.includes('escritório A'));
+    assert.ok(db.mem.get('p1|2').texto.includes('público'));
+    assert.ok(!db.mem.get('p1|2').texto.includes('escritório A'), 'VAZOU para outra conta');
+    await assert.rejects(() => memoria.atualizarProcesso(db.query, P, {}), /conta/);
+  });
+
+  await t('trava da ficha: recusa data inventada e ficha sem as linhas-guia', () => {
+    const fontes = 'decisão em 03/12/2026';
+    assert.strictEqual(memoria.fichaAceitavel('📌 Situação: decisão 03/12/2026\n🧭 aguardar', fontes), true);
+    assert.strictEqual(memoria.fichaAceitavel('📌 Situação: audiência 20/01/2027\n🧭 ir', fontes), false);
+    assert.strictEqual(memoria.fichaAceitavel('só texto 03/12/2026', fontes), false);
   });
 
   await t('sem chave da NVIDIA a IA não é chamada', async () => {
