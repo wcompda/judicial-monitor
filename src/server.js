@@ -294,6 +294,7 @@ app.get('/api/me', autenticar, async (req, res) => {
 
 require('./rotas-dados')(app, { query, autenticar, isAdmin, verificarPessoaAgora });
 require('./rotas-conta').registrarRotasDaConta(app, { query, autenticar });
+require('./rotas-chaves')(app, { query, autenticar });
 
 // ── E-mail de rotina do servidor da WCOM (HostGator) para o DONO ───────────────────────────────
 // O Gmail não aceita o remetente da HostGator; o Juds já entrega pelo Resend com domínio verificado.
@@ -363,6 +364,13 @@ async function start() {
     require('./services/pauta-eproc').conferirPautas()
       .then(r => console.log(`[PAUTA] ${r.processos_tjmg} processo(s) TJMG, ${r.audiencias_lidas} audiência(s) lidas, ${r.novas.length} nova(s), ${r.erros.length} erro(s)`))
       .catch(e => console.error('[PAUTA]', e.message));
+  }, { timezone: 'America/Sao_Paulo' });
+
+  // 🧠 Memória viva: 6h e 19h o Nemotron junta as novidades na ficha de cada processo (aprende dia a dia).
+  cron.schedule('0 6,19 * * *', () => {
+    require('./services/memoria-processo').atualizarTodas()
+      .then(r => console.log(`[MEMORIA] ${r.processos} processo(s), ${r.atualizados} atualizado(s), ${r.com_ia} pelo Nemotron, ${r.sem_ia} sem IA, ${r.erros.length} erro(s)`))
+      .catch(e => console.error('[MEMORIA]', e.message));
   }, { timezone: 'America/Sao_Paulo' });
 
   // A cada 10 minutos confere no Asaas quem pagou (libera o acesso e avisa o dono, mesmo com a tela do cliente fechada).
