@@ -79,12 +79,53 @@ module.exports = function registrarRotasDeChaves(app, { query, autenticar }) {
     } catch (e) { erro(res, e); }
   });
 
+  // 🪪 Certificado A1 (.pfx) do advogado: funciona sozinho (ao contrário do A3) e pode ser enviado do celular.
+  app.get('/api/conta/mni-certificado', autenticar, async (req, res) => {
+    try {
+      const mni = require('./services/mni');
+      await mni.prepararTabelas(query);
+      const { rows: [c] } = await query(`SELECT usuario, ultimo_teste, updated_at FROM certificados_mni WHERE conta_id = $1`, [contaDe(req)]);
+      res.json({ success: true, data: c ? { ligado: true, usuario: c.usuario, ultimo_teste: c.ultimo_teste, atualizado_em: c.updated_at } : { ligado: false } });
+    } catch (e) { erro(res, e); }
+  });
+
+  app.post('/api/conta/mni-certificado', autenticar, async (req, res) => {
+    try {
+      if (req.usuario.role !== 'admin') return res.status(403).json({ success: false, message: 'Só o administrador do escritório grava o certificado A1.' });
+      // O .pfx chega em base64 e a senha em texto; a conta digita, o servidor nunca devolve.
+      await require('./services/mni').gravarCertificado(query, contaDe(req), req.body?.pfx_base64, req.body?.senha, req.body?.usuario);
+      res.json({ success: true, message: '🪪 Certificado A1 guardado e conferido. A leitura automática roda às 5h30 e às 18h30.' });
+    } catch (e) { res.status(400).json({ success: false, message: e.message }); }
+  });
+
+  app.delete('/api/conta/mni-certificado', autenticar, async (req, res) => {
+    try {
+      if (req.usuario.role !== 'admin') return res.status(403).json({ success: false, message: 'Só o administrador do escritório apaga o certificado A1.' });
+      await require('./services/mni').prepararTabelas(query);
+      await query(`DELETE FROM certificados_mni WHERE conta_id = $1`, [contaDe(req)]);
+      res.json({ success: true, message: '🗑️ Certificado A1 apagado.' });
+    } catch (e) { erro(res, e); }
+  });
+
   app.get('/api/processos/:id/memoria', autenticar, async (req, res) => {
     try {
       if (!(await vinculado(req, req.params.id))) return res.status(404).json({ success: false, message: 'Processo não encontrado' });
       await memoria.prepararTabelas(query);
       const { rows: [m] } = await query(`SELECT texto, versao, atualizado_em FROM processo_memoria WHERE processo_id = $1 AND conta_id = $2`, [req.params.id, contaDe(req)]);
       res.json({ success: true, data: m || null });
+    } catch (e) { erro(res, e); }
+  });
+
+  // 💡 Dica de acordo + jurisprudência (fonte oficial). A IA parte SÓ da ficha; nada de parecer.
+  app.get('/api/processos/:id/dica', autenticar, async (req, res) => {
+    try {
+      if (!(await vinculado(req, req.params.id))) return res.status(404).json({ success: false, message: 'Processo não encontrado' });
+      await memoria.prepararTabelas(query);
+      const { rows: [m] } = await query(`SELECT texto FROM processo_memoria WHERE processo_id = $1 AND conta_id = $2`, [req.params.id, contaDe(req)]);
+      if (!m) return res.json({ success: true, data: null });
+      const { rows: [p] } = await query(`SELECT numero, classe, assunto FROM processos WHERE id = $1`, [req.params.id]);
+      const dica = await require('./services/dicas-processo').sugerirDica(p || {}, m.texto);
+      res.json({ success: true, data: dica }); // null se a IA não vier ou não passar na trava
     } catch (e) { erro(res, e); }
   });
 };

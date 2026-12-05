@@ -52,11 +52,7 @@ function fichaInicial(p) {
   ].filter(Boolean).join('\n');
 }
 
-// Pede ao Nemotron a ficha nova. Devolve null se não houver chave, se falhar ou se a trava reprovar.
-async function reescreverComNemotron(fichaAntiga, novidades) {
-  const chave = process.env.NVIDIA_API_KEY;
-  if (!chave) return null;
-  const modelos = (process.env.NVIDIA_MODELOS || 'nvidia/nemotron-3.5-lightning-30b-a3b,nvidia/nemotron-3-ultra-550b-a55b').split(',').map(s => s.trim()).filter(Boolean);
+function montarPedido(fichaAntiga, novidades) {
   const textoNovidades = novidades.map(n => `- ${n.data || ''} ${String(n.descricao || '').replace(/\s+/g, ' ').slice(0, 600)}`).join('\n');
   const pedido = [
     'Você mantém a ficha de um processo judicial para um escritório de advocacia. Atualize a FICHA juntando as NOVIDADES.',
@@ -68,17 +64,21 @@ async function reescreverComNemotron(fichaAntiga, novidades) {
     '5) Responda só com a ficha.',
     '', 'FICHA ATUAL:', fichaAntiga, '', 'NOVIDADES:', textoNovidades,
   ].join('\n');
+  return { pedido, textoNovidades };
+}
+
+// Chamador comum (API no formato OpenAI). Devolve a ficha limpa ou null se falhar/reprovar na trava.
+async function chamarIA({ url, chave, modelos, fichaAntiga, novidades, pensar = false }) {
+  if (!chave) return null;
+  const { pedido, textoNovidades } = montarPedido(fichaAntiga, novidades);
   for (const modelo of modelos) {
     try {
-      const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+      const corpo = { model: modelo, temperature: 0.1, max_tokens: 1500, messages: [{ role: 'system', content: '/no_think' }, { role: 'user', content: pedido }] };
+      if (!pensar) corpo.chat_template_kwargs = { enable_thinking: false };
+      const r = await fetch(url, {
         method: 'POST',
         headers: { Authorization: `Bearer ${chave}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          model: modelo, temperature: 0.1, max_tokens: 1500,
-          messages: [{ role: 'system', content: '/no_think' }, { role: 'user', content: pedido }],
-          chat_template_kwargs: { enable_thinking: false },
-        }),
-        signal: AbortSignal.timeout(60000),
+        body: JSON.stringify(corpo), signal: AbortSignal.timeout(60000),
       });
       if (!r.ok) continue;
       const j = await r.json();
@@ -88,6 +88,64 @@ async function reescreverComNemotron(fichaAntiga, novidades) {
     } catch (_) { /* tenta o próximo modelo */ }
   }
   return null;
+}
+
+// Chamador de IA grátis com um pedido QUALQUER (sem a trava da ficha). Quem chama põe a própria trava.
+// Tenta o Nemotron e, se não vier, o DeepSeek (via chave própria ou pela NVIDIA). Devolve texto cru ou null.
+async function chamarLivre(pedido, _contexto) {
+  const limpar = (j) => String(j?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim() || null;
+  const tentar = async (url, chave, modelos, pensar) => {
+    if (!chave) return null;
+    for (const modelo of modelos) {
+      try {
+        const corpo = { model: modelo, temperature: 0.1, max_tokens: 1200, messages: [{ role: 'system', content: '/no_think' }, { role: 'user', content: pedido }] };
+        if (!pensar) corpo.chat_template_kwargs = { enable_thinking: false };
+        const r = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${chave}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(60000) });
+        if (!r.ok) continue;
+        const t = limpar(await r.json());
+        if (t) return t;
+      } catch (_) { /* próximo */ }
+    }
+    return null;
+  };
+  const nv = process.env.NVIDIA_API_KEY;
+  return (await tentar('https://integrate.api.nvidia.com/v1/chat/completions', nv, (process.env.NVIDIA_MODELOS || 'nvidia/nemotron-3.5-lightning-30b-a3b,nvidia/nemotron-3-ultra-550b-a55b').split(',').map(s => s.trim()).filter(Boolean), false))
+    || (process.env.DEEPSEEK_API_KEY
+      ? await tentar(process.env.DEEPSEEK_URL || 'https://api.deepseek.com/chat/completions', process.env.DEEPSEEK_API_KEY, (process.env.DEEPSEEK_MODELOS || 'deepseek-chat').split(',').map(s => s.trim()).filter(Boolean), true)
+      : await tentar('https://integrate.api.nvidia.com/v1/chat/completions', nv, (process.env.DEEPSEEK_NVIDIA_MODELOS || 'deepseek-ai/deepseek-v3.1,deepseek-ai/deepseek-r1').split(',').map(s => s.trim()).filter(Boolean), false));
+}
+
+// 1ª IA grátis: Nemotron (NVIDIA).
+async function reescreverComNemotron(fichaAntiga, novidades) {
+  return chamarIA({
+    url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+    chave: process.env.NVIDIA_API_KEY,
+    modelos: (process.env.NVIDIA_MODELOS || 'nvidia/nemotron-3.5-lightning-30b-a3b,nvidia/nemotron-3-ultra-550b-a55b').split(',').map(s => s.trim()).filter(Boolean),
+    fichaAntiga, novidades,
+  });
+}
+
+// 2ª IA grátis: DeepSeek. Usa a chave própria do DeepSeek se houver; senão passa pela NVIDIA (grátis, mesma chave).
+async function reescreverComDeepSeek(fichaAntiga, novidades) {
+  if (process.env.DEEPSEEK_API_KEY) {
+    return chamarIA({
+      url: process.env.DEEPSEEK_URL || 'https://api.deepseek.com/chat/completions',
+      chave: process.env.DEEPSEEK_API_KEY,
+      modelos: (process.env.DEEPSEEK_MODELOS || 'deepseek-chat').split(',').map(s => s.trim()).filter(Boolean),
+      fichaAntiga, novidades, pensar: true,
+    });
+  }
+  return chamarIA({ // rota grátis pela NVIDIA, com a chave que já temos
+    url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+    chave: process.env.NVIDIA_API_KEY,
+    modelos: (process.env.DEEPSEEK_NVIDIA_MODELOS || 'deepseek-ai/deepseek-v3.1,deepseek-ai/deepseek-r1').split(',').map(s => s.trim()).filter(Boolean),
+    fichaAntiga, novidades,
+  });
+}
+
+// Tenta o Nemotron e, se ele não der, o DeepSeek. Qualquer uma que passar na trava vale. É o padrão.
+async function reescreverComIA(fichaAntiga, novidades) {
+  return (await reescreverComNemotron(fichaAntiga, novidades)) || (await reescreverComDeepSeek(fichaAntiga, novidades));
 }
 
 function juntarSemIA(fichaAntiga, novidades) {
@@ -111,7 +169,7 @@ async function atualizarProcesso(query, processo, opcoes = {}) {
     await query(`INSERT INTO processo_memoria (processo_id, conta_id, texto) VALUES ($1,$2,$3) ON CONFLICT (processo_id, conta_id) DO NOTHING`, [processo.id, contaId, antiga]);
     return { processo_id: processo.id, mudou: true, por: 'inicial' };
   }
-  const reescrever = opcoes.reescrever || reescreverComNemotron;
+  const reescrever = opcoes.reescrever || reescreverComIA;
   const daIA = await reescrever(antiga, novas);
   const nova = daIA || juntarSemIA(antiga, novas);
   const por = daIA ? 'nemotron' : 'sem-ia';
@@ -142,4 +200,4 @@ async function atualizarTodas(opcoes = {}) {
   return relato;
 }
 
-module.exports = { atualizarTodas, atualizarProcesso, reescreverComNemotron, fichaInicial, juntarSemIA, prepararTabelas, fichaAceitavel };
+module.exports = { atualizarTodas, atualizarProcesso, reescreverComNemotron, reescreverComDeepSeek, reescreverComIA, fichaInicial, juntarSemIA, prepararTabelas, fichaAceitavel, _chamarIA: chamarLivre };

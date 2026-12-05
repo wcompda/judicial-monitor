@@ -72,6 +72,20 @@
     <div id="mni-aviso" class="aviso" role="status"></div>
   </section>
 
+  <section class="cartao" aria-labelledby="t-cert">
+    <h2 id="t-cert">🪪 Certificado A1 (e-CNPJ / e-CPF)</h2>
+    <p class="explica">📱 O A1 é um arquivo <b>.pfx</b> com senha. Diferente do A3/SafeID, ele não pede aprovação no celular a cada uso, então o Juds lê sozinho todo dia. Dá para enviar aqui pelo computador ou pelo app no celular. O arquivo e a senha ficam cifrados e nunca voltam para a tela. Só o administrador grava.</p>
+    <div id="cert-estado" class="estado">⏳ Conferindo…</div>
+    <div class="linha">
+      <div class="campo"><label for="cert-arquivo">🗂️ Arquivo do certificado (.pfx)</label><input id="cert-arquivo" type="file" accept=".pfx,.p12" /></div>
+      <div class="campo"><label for="cert-senha">🔒 Senha do certificado</label><input id="cert-senha" type="password" autocomplete="off" /></div>
+      <div class="campo"><label for="cert-usuario">👤 Usuário do eproc (se pedir)</label><input id="cert-usuario" autocomplete="off" /></div>
+      <button id="cert-gravar">💾 Ligar com A1</button>
+      <button id="cert-apagar" class="perigo">🗑️ Desligar</button>
+    </div>
+    <div id="cert-aviso" class="aviso" role="status"></div>
+  </section>
+
   <a class="voltar" href="/">⬅️ Voltar ao Monitor Judicial</a>
   <p class="rodape">JudicialMonitor • WCOMTECNOLOGIA</p>
 
@@ -90,7 +104,16 @@
       '/api/processos/a/memoria': { data: { versao: 3, atualizado_em: '2026-12-05T19:00:00Z', texto:
         '⚖️ Processo 1062203-64.2026.8.13.0702 (TJMG)\n📂 Classe: Procedimento do Juizado Especial Cível\n📌 Situação agora: emenda aceita, liminar negada, banco mandado citar.\n🗓️ Próximas datas: nenhuma conhecida.\n🧭 O que fazer agora: aguardar a citação e a data da conciliação; o Juds avisa.\n🕓 Linha do tempo:\n- 03/12/2026: decisão acolheu a emenda, indeferiu a tutela e mandou citar o banco.' } },
       '/api/processos/b/memoria': { data: null },
+      '/api/processos/a/dica': { data: {
+        area: 'Consumidor/Bancário', termos: 'cartão RCC consignado devolução em dobro',
+        texto: '🤝 Dica de acordo: dá para propor acordo devolvendo os descontos do cartão RCC; comece pela devolução simples e aceite parcelamento em poucas vezes.\n🔎 Buscar jurisprudência sobre: cartão RCC venda casada consignado devolução em dobro\n⚠️ Aviso: rascunho da IA grátis, não é parecer; o advogado decide.',
+        links: [
+          { fonte: 'STJ (acórdãos)', url: 'https://scon.stj.jus.br/SCON/pesquisar.jsp?b=ACOR&livre=cart%C3%A3o%20RCC' },
+          { fonte: 'STJ (Jurisprudência em Teses)', url: 'https://scon.stj.jus.br/SCON/jt/?pesquisa=cart%C3%A3o%20RCC' },
+          { fonte: 'TJMG (jurisprudência)', url: 'https://www5.tjmg.jus.br/jurisprudencia/formEspelhoAcordao.do' },
+        ] } },
       '/api/conta/mni': { data: { ligado: false } },
+      '/api/conta/mni-certificado': { data: { ligado: false } },
     };
 
     function el(tag, attrs, filhos) {
@@ -143,12 +166,34 @@
         ? el('details', {}, [el('summary', { text: `🧠 Ficha do processo (atualizada ${quando(mem.atualizado_em)})` }), el('div', { class: 'ficha', text: mem.texto })])
         : el('div', { class: 'estado', text: '🧠 A ficha aparece depois da primeira leitura.' });
 
-      return el('div', { class: 'proc' }, [
+      const filhos = [
         el('div', { class: 'numero', text: `⚖️ ${p.numero}` }),
         el('div', { class: 'estado' }, [estado]),
         el('div', { class: 'linha' }, [el('div', { class: 'campo' }, [el('label', { for: 'ch-' + p.id, text: '🔑 Chave do processo (12 números)' }), entrada]), gravar, ler]),
         aviso, ficha,
-      ]);
+      ];
+
+      // 💡 Dica de acordo + jurisprudência: só quando já há ficha. Carrega quando a pessoa abre (poupa a IA).
+      if (mem) {
+        const corpo = el('div', { class: 'ficha', text: '⏳ Pensando…' });
+        let pedido = false;
+        const bloco = el('details', {}, [el('summary', { text: '💡 Dica de acordo e jurisprudência' }), corpo]);
+        bloco.addEventListener('toggle', async () => {
+          if (!bloco.open || pedido) return; pedido = true;
+          try {
+            const { data } = await api(`/api/processos/${p.id}/dica`);
+            if (!data) { corpo.textContent = '💡 Ainda não consegui gerar a dica (a IA grátis não respondeu). Tente mais tarde.'; return; }
+            corpo.textContent = '';
+            corpo.appendChild(el('div', { class: 'ficha', text: data.texto }));
+            const links = el('div', { class: 'estado' }, [el('span', { text: '🔎 Buscar em fonte oficial: ' }),
+              ...data.links.map((l, i) => el('a', { href: l.url, target: '_blank', rel: 'noopener', text: (i ? ' · ' : '') + l.fonte }))]);
+            corpo.appendChild(links);
+          } catch (e) { corpo.textContent = '❌ ' + e.message; }
+        });
+        filhos.push(bloco);
+      }
+
+      return el('div', { class: 'proc' }, filhos);
     }
 
     async function carregar() {
@@ -185,8 +230,44 @@
       catch (e) { avisar(a, '❌ ' + e.message, false); }
     };
 
+    async function carregarCert() {
+      const estado = document.getElementById('cert-estado');
+      try {
+        const { data } = await api('/api/conta/mni-certificado');
+        estado.textContent = data && data.ligado
+          ? `🟢 Certificado A1 ativo${data.usuario ? ' (usuário ' + data.usuario + ')' : ''}. Última leitura: ${data.ultimo_teste || 'ainda não rodou'}.`
+          : '⚪ Sem certificado. Envie o .pfx para o Juds ler sozinho, sem código.';
+      } catch (e) { estado.textContent = '❌ ' + e.message; }
+    }
+
+    const lerArquivoBase64 = (file) => new Promise((ok, erro) => {
+      const r = new FileReader();
+      r.onload = () => ok(String(r.result).split(',')[1] || '');
+      r.onerror = () => erro(new Error('não consegui ler o arquivo'));
+      r.readAsDataURL(file);
+    });
+
+    document.getElementById('cert-gravar').onclick = async () => {
+      const a = document.getElementById('cert-aviso');
+      try {
+        const f = document.getElementById('cert-arquivo').files[0];
+        if (!f) throw new Error('Escolha o arquivo .pfx do certificado A1');
+        const pfx_base64 = await lerArquivoBase64(f);
+        const j = await api('/api/conta/mni-certificado', { method: 'POST', body: JSON.stringify({
+          pfx_base64, senha: document.getElementById('cert-senha').value, usuario: document.getElementById('cert-usuario').value,
+        }) });
+        document.getElementById('cert-senha').value = ''; document.getElementById('cert-arquivo').value = '';
+        avisar(a, j.message, true); carregarCert();
+      } catch (e) { avisar(a, '❌ ' + e.message, false); }
+    };
+    document.getElementById('cert-apagar').onclick = async () => {
+      const a = document.getElementById('cert-aviso');
+      try { const j = await api('/api/conta/mni-certificado', { method: 'DELETE' }); avisar(a, j.message, true); carregarCert(); }
+      catch (e) { avisar(a, '❌ ' + e.message, false); }
+    };
+
     if (DEMO) document.getElementById('demo').hidden = false;
-    carregar(); carregarMNI();
+    carregar(); carregarMNI(); carregarCert();
   </script>
 </body>
 </html>
