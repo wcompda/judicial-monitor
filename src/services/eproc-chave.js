@@ -63,6 +63,8 @@ function situacaoDaResposta(pagina) {
   if (/chave.{0,40}(inv[aá]lida|incorreta|n[aã]o confere)/i.test(texto(pagina))) return 'chave_errada';
   if (lerEventos(pagina).length) return 'ok';
   if (/txtInfraCaptcha/.test(pagina)) return 'captcha_errado';
+  // Visto no tribunal em 05/12/2026: código aceito (página sem CAPTCHA) mas número + chave não batem.
+  if (/Nenhum registro encontrado/i.test(texto(pagina))) return 'chave_errada';
   return 'desconhecida';
 }
 

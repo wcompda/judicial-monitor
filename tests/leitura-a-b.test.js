@@ -72,6 +72,7 @@ function telegramFalso() {
     assert.ok(ev[1].descricao.includes('Decisão interlocutória'));
     assert.strictEqual(A.situacaoDaResposta(PROCESSO), 'ok');
     assert.strictEqual(A.situacaoDaResposta(ERRO), 'captcha_errado');
+    assert.strictEqual(A.situacaoDaResposta('<div><label class="infraLabelTabelaNenhumRegistro">Nenhum registro encontrado.</label></div>'), 'chave_errada'); // visto no TJMG 05/12/2026
   });
 
   await t('A: sem chave guardada não abre o tribunal', async () => {
