@@ -357,6 +357,14 @@ async function start() {
     require('./services/resumo').enviarResumos().catch(e => console.error('[RESUMO]', e.message));
   }, { timezone: 'America/Sao_Paulo' });
 
+  // 📅 Audiência marcada: 7h30 e 17h30 lê a pauta pública do eproc TJMG (sem chave, sem CAPTCHA),
+  // avisa pelo Telegram na hora e deixa a novidade pronta para o recado das 8h e das 18h.
+  cron.schedule('30 7,17 * * *', () => {
+    require('./services/pauta-eproc').conferirPautas()
+      .then(r => console.log(`[PAUTA] ${r.processos_tjmg} processo(s) TJMG, ${r.audiencias_lidas} audiência(s) lidas, ${r.novas.length} nova(s), ${r.erros.length} erro(s)`))
+      .catch(e => console.error('[PAUTA]', e.message));
+  }, { timezone: 'America/Sao_Paulo' });
+
   // A cada 10 minutos confere no Asaas quem pagou (libera o acesso e avisa o dono, mesmo com a tela do cliente fechada).
   cron.schedule('*/10 * * * *', () => {
     require('./services/assinaturas').conferirTodas().catch(e => console.error('[ASSINATURAS]', e.message));
