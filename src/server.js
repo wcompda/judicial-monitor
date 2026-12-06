@@ -174,6 +174,16 @@ app.delete('/api/usuarios/:id', autenticar, async (req, res) => {
   res.json({ success: true });
 });
 
+// 🛡️ Rodar a sentinela de segurança na hora (só admin). ?dry=1 => simula, não apaga.
+app.post('/api/admin/sentinela', async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ success: false, message: 'Acesso negado' });
+  try {
+    const dry = req.query.dry === '1' || (req.body && req.body.dry === true);
+    const r = await require('./services/sentinela').varrer({ apagar: !dry });
+    res.json({ success: true, data: r });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
 // ── Auto-cadastro ────────────────────────────────────────────────────────────
 
 const pedidosDeCadastro = new Map(); // um pedido por email a cada 2 minutos
@@ -183,6 +193,10 @@ app.post('/api/solicitar-cadastro', async (req, res) => {
     const { nome, email } = req.body;
     if (!nome || !email) return res.status(400).json({ success: false, message: 'Nome e email são obrigatórios' });
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(email).trim())) return res.status(400).json({ success: false, message: 'Informe um email válido.' });
+    if (require('./services/sentinela').emailDescartavel(email)) {
+      console.warn('[CADASTRO] bloqueado email descartável:', String(email).toLowerCase().trim());
+      return res.status(400).json({ success: false, message: 'Use um email de verdade (não aceitamos email temporário/descartável).' });
+    }
     const chavePedido = String(email).toLowerCase().trim();
     if (Date.now() - (pedidosDeCadastro.get(chavePedido) || 0) < 2 * 60 * 1000) return res.status(429).json({ success: false, message: 'Pedido já feito há pouco. Confira seu email.' });
     pedidosDeCadastro.set(chavePedido, Date.now());
@@ -406,6 +420,13 @@ async function start() {
   cron.schedule('*/10 * * * *', () => {
     require('./services/assinaturas').conferirTodas().catch(e => console.error('[ASSINATURAS]', e.message));
   });
+
+  // 🛡️ Sentinela de segurança: todo dia 4h varre atrás de invasor e age (só ataque inequívoco apaga; suspeito bloqueia e avisa).
+  cron.schedule('0 4 * * *', () => {
+    require('./services/sentinela').varrer()
+      .then(r => console.log(`[SENTINELA] invasoras=${r.invasoras_apagadas.length} processos_ataque=${r.processos_maliciosos_apagados.length} suspeitos=${r.suspeitos_bloqueados.length} erros=${r.erros.length}`))
+      .catch(e => console.error('[SENTINELA]', e.message));
+  }, { timezone: 'America/Sao_Paulo' });
 
   setTimeout(() => verificarProcessos().catch(console.error), 5000);
 }
