@@ -80,7 +80,9 @@ module.exports = function registrarRotasDeDados(app, { query, autenticar, isAdmi
       const { rows } = await query(`
         SELECT p.*, cp.observacoes AS observacoes,
           (SELECT COUNT(*) FROM movimentacoes m WHERE m.processo_id = p.id AND ${VISIVEL}) AS total_movs,
-          ${NOVAS} AS movs_novas
+          ${NOVAS} AS movs_novas,
+          (EXISTS (SELECT 1 FROM movimentacoes m WHERE m.processo_id = p.id AND ${VISIVEL}
+             AND m.descricao ~* '(senten[çc]a|julgad[oa]|julgou|homolog|transit[a-z]* em julgad|proced[eê]n)')) AS sentenciado
         FROM processos p JOIN conta_processos cp ON cp.processo_id = p.id AND cp.conta_id = $1
         ORDER BY ${ORDEM_RISCO}, p.updated_at DESC
       `, [contaDe(req)]);
