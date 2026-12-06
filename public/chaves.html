@@ -188,6 +188,20 @@
             const links = el('div', { class: 'estado' }, [el('span', { text: '🔎 Buscar em fonte oficial: ' }),
               ...data.links.map((l, i) => el('a', { href: l.url, target: '_blank', rel: 'noopener', text: (i ? ' · ' : '') + l.fonte }))]);
             corpo.appendChild(links);
+            // 👍/👎 ensina o Juds (autocorreção do perfil). Opção de doar a tese já anonimizada.
+            const fbAviso = el('div', { class: 'aviso', role: 'status' });
+            const doar = el('input', { type: 'checkbox', id: 'doar-' + p.id });
+            const votar = async (voto) => {
+              try {
+                const j = await api(`/api/processos/${p.id}/dica/feedback`, { method: 'POST', body: JSON.stringify({ voto, area: data.area, texto: data.texto, compartilhar: voto === 'bom' && doar.checked }) });
+                avisar(fbAviso, j.message, true);
+              } catch (e) { avisar(fbAviso, '❌ ' + e.message, false); }
+            };
+            const bom = el('button', { class: 'leve', text: '👍 Boa dica' }); bom.onclick = () => votar('bom');
+            const ruim = el('button', { class: 'leve', text: '👎 Não serviu' }); ruim.onclick = () => votar('ruim');
+            corpo.appendChild(el('div', { class: 'linha' }, [bom, ruim,
+              el('label', { class: 'campo', for: 'doar-' + p.id }, [doar, el('span', { text: ' 🔁 Compartilhar esta tese (sem seus dados) para ajudar outros' })])]));
+            corpo.appendChild(fbAviso);
           } catch (e) { corpo.textContent = '❌ ' + e.message; }
         });
         filhos.push(bloco);

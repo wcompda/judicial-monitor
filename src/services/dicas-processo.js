@@ -41,20 +41,24 @@ function dicaAceitavel(texto, fontes) {
   return true;
 }
 
-function pedidoDica(area, ficha) {
-  return [
+function pedidoDica(area, ficha, perfil, teses) {
+  const linhas = [
     `Você é assistente de um escritório de advocacia. Área: ${area}.`,
     'Com base SÓ nos fatos da FICHA abaixo, escreva um rascunho curto para o advogado conferir.',
     'Regras obrigatórias:',
-    '1) Português do Brasil simples. Um emoji no início de CADA linha. No máximo 12 linhas.',
+    '1) Português do Brasil simples. Um emoji no início de CADA linha. No máximo 14 linhas.',
     '2) NÃO invente fato, data, valor nem resultado. NÃO cite súmula, número de REsp, HC ou qualquer precedente.',
     '3) Estrutura exata:',
     '   "🤝 Dica de acordo:" 2 a 4 linhas (quando vale propor acordo, faixa de proposta se houver valor na ficha, e um argumento).',
+    '   "💡 Ideia para o(a) Dr(a):" 1 a 3 linhas no estilo "e se você usasse este argumento/texto/lei...", no jeito do PERFIL quando houver.',
     '   "🔎 Buscar jurisprudência sobre:" 1 linha com 3 a 6 palavras-chave para pesquisar (sem citar caso).',
     '   "⚠️ Aviso:" 1 linha dizendo que é rascunho da IA, não é parecer, e o advogado decide.',
     '4) Responda só com essas linhas.',
-    '', 'FICHA:', String(ficha || '').slice(0, 2500),
-  ].join('\n');
+  ];
+  if (perfil) linhas.push('', 'PERFIL DO ADVOGADO (use o estilo e o que funciona para ele):', String(perfil).slice(0, 1500));
+  if (teses && teses.length) linhas.push('', 'TESES QUE JÁ DERAM CERTO NESTA ÁREA (anônimas, use como inspiração):', teses.slice(0, 5).map(x => `- ${x}`).join('\n').slice(0, 1500));
+  linhas.push('', 'FICHA:', String(ficha || '').slice(0, 2500));
+  return linhas.join('\n');
 }
 
 const termosDaDica = (t) => ((String(t).match(/🔎[^:]*:\s*(.+)/) || [])[1] || '').trim();
@@ -67,10 +71,10 @@ async function sugerirDica(processo, ficha, opcoes = {}) {
     // Reaproveita o chamador das IAs grátis pela via da ficha: montamos um "pedido" direto.
     return mem._chamarIA ? mem._chamarIA(pedido) : null;
   });
-  const texto = await ia(pedidoDica(area, ficha), ficha);
+  const texto = await ia(pedidoDica(area, ficha, opcoes.perfil, opcoes.teses), ficha);
   if (!texto || !dicaAceitavel(texto, ficha)) return null;
   const termos = termosDaDica(texto) || area;
-  return { area, texto: texto.slice(0, MAX), termos, links: linksJurisprudencia(termos) };
+  return { area, texto: texto.slice(0, MAX), termos, links: linksJurisprudencia(termos), usouPerfil: !!opcoes.perfil };
 }
 
 module.exports = { areaDe, linksJurisprudencia, dicaAceitavel, sugerirDica, pedidoDica, termosDaDica };

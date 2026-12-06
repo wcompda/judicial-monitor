@@ -124,8 +124,42 @@ module.exports = function registrarRotasDeChaves(app, { query, autenticar }) {
       const { rows: [m] } = await query(`SELECT texto FROM processo_memoria WHERE processo_id = $1 AND conta_id = $2`, [req.params.id, contaDe(req)]);
       if (!m) return res.json({ success: true, data: null });
       const { rows: [p] } = await query(`SELECT numero, classe, assunto FROM processos WHERE id = $1`, [req.params.id]);
-      const dica = await require('./services/dicas-processo').sugerirDica(p || {}, m.texto);
+      const dicas = require('./services/dicas-processo');
+      const aprend = require('./services/perfil-aprendizado');
+      // Personaliza pela "regra" do próprio advogado + teses anônimas da área (aprende de todos sem vazar).
+      const perfil = await aprend.lerPerfil(query, contaDe(req));
+      const area = dicas.areaDe(`${m.texto}\n${p && p.assunto || ''}\n${p && p.classe || ''}`);
+      const teses = await aprend.tesesDaArea(query, area);
+      const dica = await dicas.sugerirDica(p || {}, m.texto, { perfil: perfil && perfil.texto, teses });
       res.json({ success: true, data: dica }); // null se a IA não vier ou não passar na trava
+    } catch (e) { erro(res, e); }
+  });
+
+  // 👍/👎 A nota do advogado sobre a dica: é isto que faz o perfil dele se autocorrigir.
+  app.post('/api/processos/:id/dica/feedback', autenticar, async (req, res) => {
+    try {
+      if (!(await vinculado(req, req.params.id))) return res.status(404).json({ success: false, message: 'Processo não encontrado' });
+      const aprend = require('./services/perfil-aprendizado');
+      await aprend.registrarFeedback(query, contaDe(req), {
+        processoId: req.params.id, voto: req.body?.voto, nota: req.body?.nota,
+        area: req.body?.area, compartilhar: !!req.body?.compartilhar, textoDica: req.body?.texto,
+      });
+      res.json({ success: true, message: '🧠 Anotado. O Juds vai aprender com isso para as próximas dicas.' });
+    } catch (e) { res.status(400).json({ success: false, message: e.message }); }
+  });
+
+  // 📋 O perfil aprendido do próprio advogado (a "regra" dele). Só a dele.
+  app.get('/api/conta/perfil', autenticar, async (req, res) => {
+    try {
+      const perfil = await require('./services/perfil-aprendizado').lerPerfil(query, contaDe(req));
+      res.json({ success: true, data: perfil || null });
+    } catch (e) { erro(res, e); }
+  });
+
+  app.post('/api/conta/perfil/atualizar', autenticar, async (req, res) => {
+    try {
+      const r = await require('./services/perfil-aprendizado').atualizarPerfil(query, contaDe(req));
+      res.json({ success: true, data: r, message: r.mudou ? '📋 Perfil atualizado com o que você já tem.' : 'ℹ️ Ainda não deu para atualizar: ' + (r.motivo || '') });
     } catch (e) { erro(res, e); }
   });
 };

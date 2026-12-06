@@ -395,6 +395,13 @@ async function start() {
       .catch(e => console.error('[MEMORIA]', e.message));
   }, { timezone: 'America/Sao_Paulo' });
 
+  // 📋 Aprendizado por usuário: 7h e 20h o Juds atualiza o perfil de cada advogado (só com os dados dele).
+  cron.schedule('0 7,20 * * *', () => {
+    require('./services/perfil-aprendizado').atualizarTodos()
+      .then(r => console.log(`[PERFIL] ${r.contas} conta(s), ${r.atualizados} perfil(is) atualizado(s)`))
+      .catch(e => console.error('[PERFIL]', e.message));
+  }, { timezone: 'America/Sao_Paulo' });
+
   // A cada 10 minutos confere no Asaas quem pagou (libera o acesso e avisa o dono, mesmo com a tela do cliente fechada).
   cron.schedule('*/10 * * * *', () => {
     require('./services/assinaturas').conferirTodas().catch(e => console.error('[ASSINATURAS]', e.message));
